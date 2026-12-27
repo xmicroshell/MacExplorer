@@ -40,15 +40,16 @@
 
 ---
 
-## GitHub Actions 手动发布 Release
+## GitHub Actions 手动发布 Release（默认 Linux 零排队交叉编译 macOS 通用包）
 
-仓库已配置两条自动化工作流：
-- **CI 持续集成** ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml))：每次 Push / PR 自动在 Ubuntu 与 macOS 上运行全部 Rust 核心单元测试与前端 TypeScript/Vite 构建检查。
+仓库配置了完整的自动化工作流：
+- **CI 持续集成** ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml))：每次 Push / PR 在 `ubuntu-latest` 上快速执行全部 Rust 核心单元测试与前端 TypeScript/Vite 构建检查（不抢占 macOS 节点额度）。
 - **手动发布 Release** ([`.github/workflows/release.yml`](./.github/workflows/release.yml))：
   1. 打开 GitHub 仓库页面 → **Actions** → 选择左侧 **Release MacExplorer**。
-  2. 点击右侧 **Run workflow** 按钮并填写参数：
+  2. 点击右侧 **Run workflow** 按钮并确认参数：
      - **`tag`**：发布的版本号标签（如 `v0.1.0`）。
-     - **`target_platforms`**：默认选择 **`macos-only`**（构建 Apple Silicon `arm64` + Intel `x86_64` 通用版 Universal `.dmg` 与 `.app.zip`）；后续需要同步发布 Linux 时可下拉切换为 **`macos-and-linux`**（额外产出 `.deb` 与 `.AppImage`）。
+     - **`target_platforms`**：默认 **`macos-only`**（产出 Apple Silicon `arm64` + Intel `x86_64` 双架构 Universal `.dmg` 与 `.app.zip`）；后续同步发 Linux 版时可下拉切换 **`macos-and-linux`**（额外产出 `.deb` 与 `.AppImage`）。
+     - **`macos_builder`**：默认 **`ubuntu-24.04-cross`**——直接使用 GitHub 充足的 Linux 节点（**0 秒排队**）通过 `clang + rust-lld + MacOSX.sdk + llvm-lipo + rcodesign + libdmg-hfsplus` 交叉编译、签名并打包 macOS Universal `.dmg` 与 `.app.zip`；同时也保留了 `macos-15-intel` / `macos-latest` / `self-hosted` 原生构建选项。
      - **`prerelease` / `draft`**：可选设为预发布或草稿 Release。
   3. 工作流完成后会自动创建对应 Git Tag 与 GitHub Release，并上传安装包及 `SHA256SUMS.txt` 校验文件。
 
@@ -59,14 +60,17 @@
 
 ## 本地编译与开发
 
-环境要求：**Rust (`rustup`)** + **Node.js (>= 20)** + macOS Xcode Command Line Tools（Linux 需安装 `libwebkit2gtk-4.1-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf`）。
+环境要求：**Rust (`rustup`)** + **Node.js (>= 20)** + macOS Xcode Command Line Tools（Linux 原生构建需安装 `libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`）。
 
 ```bash
 # 运行 Rust 核心单元测试
 cargo test
 
-# macOS 一键编译原生 MacExplorer.app 与 DMG 安装包
+# macOS 本机一键编译原生 MacExplorer.app 与 DMG 安装包
 ./scripts/build-macos.sh
+
+# 或在 Ubuntu Linux 上交叉编译 macOS Universal (arm64 + x86_64) .dmg 与 .app.zip
+./scripts/cross-build-macos-linux.sh
 
 # 安装到 macOS 应用程序目录并启动
 cp -R src-tauri/target/release/bundle/macos/MacExplorer.app /Applications/

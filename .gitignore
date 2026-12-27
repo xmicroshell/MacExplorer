@@ -2,7 +2,10 @@
 debug/
 target/
 src-tauri/target/
+src-tauri/gen/schemas
 src-tauri/WixTools/
+release-assets/
+dmg-staging/
 **/*.rs.bk
 *.pdb
 **/mutants.out*/

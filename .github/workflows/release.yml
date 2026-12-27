@@ -17,16 +17,15 @@ on:
           - macos-only
           - macos-and-linux
           - linux-only
-      macos_runner:
-        description: "macOS runner pool (macos-15-intel avoids arm64 queue shortage & still builds Universal arm64+x86_64)"
+      macos_builder:
+        description: "macOS build runner (ubuntu-24.04-cross = zero queue Linux cross-compile; or native macOS runner)"
         required: true
-        default: "macos-15-intel"
+        default: "ubuntu-24.04-cross"
         type: choice
         options:
+          - ubuntu-24.04-cross
           - macos-15-intel
           - macos-26-intel
-          - macos-15
-          - macos-26
           - macos-latest
           - self-hosted
       prerelease:
@@ -56,6 +55,8 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       build_macos: ${{ steps.meta.outputs.build_macos }}
+      build_macos_cross: ${{ steps.meta.outputs.build_macos_cross }}
+      build_macos_native: ${{ steps.meta.outputs.build_macos_native }}
       build_linux: ${{ steps.meta.outputs.build_linux }}
     steps:
       - name: Normalize tag & platform matrix
@@ -63,6 +64,7 @@ jobs:
         env:
           RAW_TAG: ${{ inputs.tag }}
           PLATFORMS: ${{ inputs.target_platforms }}
+          MACOS_BUILDER: ${{ inputs.macos_builder }}
         run: |
           set -euo pipefail
           CLEAN_VER="${RAW_TAG#v}"
@@ -75,10 +77,21 @@ jobs:
           echo "version=${CLEAN_VER}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
 
+          BUILD_MACOS="false"
           if [[ "${PLATFORMS}" == "macos-only" || "${PLATFORMS}" == "macos-and-linux" ]]; then
-            echo "build_macos=true" >> "${GITHUB_OUTPUT}"
+            BUILD_MACOS="true"
+          fi
+          echo "build_macos=${BUILD_MACOS}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${BUILD_MACOS}" == "true" && "${MACOS_BUILDER}" == "ubuntu-24.04-cross" ]]; then
+            echo "build_macos_cross=true" >> "${GITHUB_OUTPUT}"
+            echo "build_macos_native=false" >> "${GITHUB_OUTPUT}"
+          elif [[ "${BUILD_MACOS}" == "true" ]]; then
+            echo "build_macos_cross=false" >> "${GITHUB_OUTPUT}"
+            echo "build_macos_native=true" >> "${GITHUB_OUTPUT}"
           else
-            echo "build_macos=false" >> "${GITHUB_OUTPUT}"
+            echo "build_macos_cross=false" >> "${GITHUB_OUTPUT}"
+            echo "build_macos_native=false" >> "${GITHUB_OUTPUT}"
           fi
 
           if [[ "${PLATFORMS}" == "linux-only" || "${PLATFORMS}" == "macos-and-linux" ]]; then
@@ -87,11 +100,88 @@ jobs:
             echo "build_linux=false" >> "${GITHUB_OUTPUT}"
           fi
 
-  build-macos:
-    name: Build macOS Universal (.dmg & .app.zip) [${{ inputs.macos_runner }}]
+  build-macos-cross:
+    name: Cross-Build macOS Universal on Linux (ubuntu-24.04, zero queue)
     needs: prepare
-    if: needs.prepare.outputs.build_macos == 'true'
-    runs-on: ${{ inputs.macos_runner }}
+    if: needs.prepare.outputs.build_macos_cross == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LLVM cross-linking & DMG packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm clang genisoimage zlib1g-dev zip cmake
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable (Apple Silicon + Intel targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache macOS SDK, rcodesign & libdmg-hfsplus tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/macexplorer-macos-cross
+          key: macos-cross-sdk14.5-rcodesign0.29.0-v1
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ./src-tauri -> src-tauri/target
+
+      - name: Sync release version
+        env:
+          REL_VER: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - << 'PY'
+          import json, os, re
+          ver = os.environ["REL_VER"]
+          for jf in ("package.json", "src-tauri/tauri.conf.json"):
+              with open(jf, "r", encoding="utf-8") as fh:
+                  data = json.load(fh)
+              data["version"] = ver
+              with open(jf, "w", encoding="utf-8") as fh:
+                  json.dump(data, fh, indent=2, ensure_ascii=False)
+                  fh.write("\n")
+          for tf in ("Cargo.toml", "src-tauri/Cargo.toml"):
+              with open(tf, "r", encoding="utf-8") as fh:
+                  txt = fh.read()
+              txt = re.sub(r'(?m)^version\s*=\s*"[^"]+"', f'version = "{ver}"', txt, count=1)
+              with open(tf, "w", encoding="utf-8") as fh:
+                  fh.write(txt)
+          PY
+
+      - name: Run Rust core unit tests
+        run: cargo test --manifest-path Cargo.toml
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cross-compile Universal macOS .app.zip & .dmg on Linux
+        run: ./scripts/cross-build-macos-linux.sh
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-universal
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-macos-native:
+    name: Build macOS Universal on Native Runner [${{ inputs.macos_builder }}]
+    needs: prepare
+    if: needs.prepare.outputs.build_macos_native == 'true'
+    runs-on: ${{ inputs.macos_builder }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -156,10 +246,8 @@ jobs:
           APP_BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle/macos/MacExplorer.app"
           test -d "${APP_BUNDLE}"
 
-          # Verify universal Mach-O slices (x86_64 + arm64)
           lipo -archs "${APP_BUNDLE}/Contents/MacOS/macexplorer" || file "${APP_BUNDLE}/Contents/MacOS/"*
 
-          # Ensure clean deep ad-hoc signature so both Apple Silicon and Intel Macs verify bundle integrity
           codesign --force --deep --sign - "${APP_BUNDLE}"
           codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 
@@ -268,11 +356,12 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release (${{ inputs.tag }})
-    needs: [prepare, build-macos, build-linux]
+    needs: [prepare, build-macos-cross, build-macos-native, build-linux]
     if: |
       always() &&
       needs.prepare.result == 'success' &&
-      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-macos-cross.result == 'success' || needs.build-macos-cross.result == 'skipped') &&
+      (needs.build-macos-native.result == 'success' || needs.build-macos-native.result == 'skipped') &&
       (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
