@@ -1,0 +1,481 @@
+/* ==========================================================================
+   MacExplorer Configurable Skin & Material Engine
+   Windows 10/11 Structural Anatomy × Multi-Skin Visual Aesthetics
+   ========================================================================== */
+
+:root,
+[data-skin='liquid-glass-light'] {
+  --bg-ambient:
+    radial-gradient(circle at 12% 16%, rgba(96, 165, 250, 0.42) 0%, transparent 46%),
+    radial-gradient(circle at 86% 18%, rgba(56, 189, 248, 0.34) 0%, transparent 48%),
+    radial-gradient(circle at 75% 84%, rgba(251, 191, 36, 0.22) 0%, transparent 45%),
+    linear-gradient(135deg, #e2ecf8 0%, #edf2fb 48%, #e4eef7 100%);
+  --bg-window: rgba(246, 250, 255, 0.56);
+  --bg-titlebar: rgba(238, 245, 253, 0.52);
+  --bg-tab-active: rgba(255, 255, 255, 0.82);
+  --bg-tab-hover: rgba(255, 255, 255, 0.48);
+  --bg-toolbar: rgba(255, 255, 255, 0.68);
+  --bg-subbar: rgba(250, 253, 255, 0.58);
+  --bg-nav: rgba(248, 251, 255, 0.52);
+  --bg-canvas: rgba(255, 255, 255, 0.76);
+  --bg-inspector: rgba(250, 252, 255, 0.64);
+  --bg-elevated: rgba(255, 255, 255, 0.86);
+  --bg-input: rgba(255, 255, 255, 0.78);
+  --bg-btn-hover: rgba(0, 122, 255, 0.09);
+  --bg-btn-active: rgba(0, 122, 255, 0.16);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --border-subtle: rgba(15, 23, 42, 0.085);
+  --border-strong: rgba(15, 23, 42, 0.15);
+  --glass-blur: blur(28px) saturate(190%);
+  --specular-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+  --menu-shadow:
+    0 18px 44px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent: #007aff;
+  --accent-hover: #0066d6;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: rgba(15, 23, 42, 0.1);
+  --drive-bar-fill: linear-gradient(90deg, #007aff 0%, #38bdf8 100%);
+  --drive-bar-crit: linear-gradient(90deg, #ef4444 0%, #f97316 100%);
+
+  --row-hover: rgba(0, 122, 255, 0.075);
+  --row-selected: rgba(0, 122, 255, 0.155);
+  --row-selected-border: rgba(0, 122, 255, 0.34);
+
+  --status-bg: rgba(244, 248, 254, 0.66);
+  --status-fg: #334155;
+
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 15px;
+  --row-radius: 7px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'PingFang SC', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, monospace;
+}
+
+[data-skin='liquid-glass-dark'] {
+  --bg-ambient:
+    radial-gradient(circle at 15% 18%, rgba(14, 165, 233, 0.28) 0%, transparent 48%),
+    radial-gradient(circle at 85% 22%, rgba(37, 99, 235, 0.26) 0%, transparent 50%),
+    radial-gradient(circle at 60% 86%, rgba(20, 184, 166, 0.18) 0%, transparent 48%),
+    linear-gradient(135deg, #090e1a 0%, #111827 52%, #0b1324 100%);
+  --bg-window: rgba(17, 24, 39, 0.56);
+  --bg-titlebar: rgba(15, 23, 42, 0.55);
+  --bg-tab-active: rgba(30, 41, 59, 0.82);
+  --bg-tab-hover: rgba(30, 41, 59, 0.5);
+  --bg-toolbar: rgba(24, 33, 50, 0.68);
+  --bg-subbar: rgba(19, 27, 43, 0.62);
+  --bg-nav: rgba(15, 23, 42, 0.48);
+  --bg-canvas: rgba(17, 25, 40, 0.72);
+  --bg-inspector: rgba(20, 29, 47, 0.64);
+  --bg-elevated: rgba(26, 36, 56, 0.88);
+  --bg-input: rgba(15, 23, 42, 0.68);
+  --bg-btn-hover: rgba(255, 255, 255, 0.08);
+  --bg-btn-active: rgba(10, 132, 255, 0.24);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --glass-blur: blur(30px) saturate(190%);
+  --specular-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --menu-shadow:
+    0 22px 48px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+
+  --accent: #0a84ff;
+  --accent-hover: #389bff;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: rgba(255, 255, 255, 0.12);
+  --drive-bar-fill: linear-gradient(90deg, #0a84ff 0%, #38bdf8 100%);
+  --drive-bar-crit: linear-gradient(90deg, #f87171 0%, #fb923c 100%);
+
+  --row-hover: rgba(255, 255, 255, 0.065);
+  --row-selected: rgba(10, 132, 255, 0.26);
+  --row-selected-border: rgba(56, 189, 248, 0.42);
+
+  --status-bg: rgba(15, 23, 42, 0.72);
+  --status-fg: #cbd5e1;
+
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 15px;
+  --row-radius: 7px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'PingFang SC', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, monospace;
+}
+
+[data-skin='win11-light'] {
+  --bg-ambient: #dce5f2;
+  --bg-window: #eff4f9;
+  --bg-titlebar: #e8eef6;
+  --bg-tab-active: #f7f9fc;
+  --bg-tab-hover: rgba(255, 255, 255, 0.65);
+  --bg-toolbar: #f7f9fc;
+  --bg-subbar: #f3f6fb;
+  --bg-nav: #f3f6fb;
+  --bg-canvas: #ffffff;
+  --bg-inspector: #f9fbfd;
+  --bg-elevated: #f9fbfd;
+  --bg-input: #ffffff;
+  --bg-btn-hover: rgba(0, 0, 0, 0.045);
+  --bg-btn-active: rgba(0, 103, 192, 0.11);
+
+  --text-primary: #1a1a1a;
+  --text-secondary: #444444;
+  --text-muted: #666666;
+
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 0 1px rgba(0, 0, 0, 0.2);
+
+  --accent: #0067c0;
+  --accent-hover: #005a9e;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: #e5e5e5;
+  --drive-bar-fill: #0067c0;
+  --drive-bar-crit: #d13438;
+
+  --row-hover: #f0f5fb;
+  --row-selected: #e3eef9;
+  --row-selected-border: rgba(0, 103, 192, 0.22);
+
+  --status-bg: #f3f6fb;
+  --status-fg: #3b3b3b;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --row-radius: 4px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: 'Segoe UI Variable', 'Segoe UI', 'Inter', -apple-system, 'PingFang SC', sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', monospace;
+}
+
+[data-skin='win11-dark'] {
+  --bg-ambient: #111111;
+  --bg-window: #202020;
+  --bg-titlebar: #1c1c1c;
+  --bg-tab-active: #2c2c2c;
+  --bg-tab-hover: rgba(255, 255, 255, 0.06);
+  --bg-toolbar: #2c2c2c;
+  --bg-subbar: #252525;
+  --bg-nav: #202020;
+  --bg-canvas: #191919;
+  --bg-inspector: #222222;
+  --bg-elevated: #2b2b2b;
+  --bg-input: #1f1f1f;
+  --bg-btn-hover: rgba(255, 255, 255, 0.065);
+  --bg-btn-active: rgba(96, 205, 255, 0.16);
+
+  --text-primary: #f5f5f5;
+  --text-secondary: #cccccc;
+  --text-muted: #9a9a9a;
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 0 12px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+
+  --accent: #4cc2ff;
+  --accent-hover: #70d0ff;
+  --accent-fg: #091520;
+  --drive-bar-bg: #383838;
+  --drive-bar-fill: #4cc2ff;
+  --drive-bar-crit: #f1707b;
+
+  --row-hover: rgba(255, 255, 255, 0.055);
+  --row-selected: rgba(76, 194, 255, 0.16);
+  --row-selected-border: rgba(76, 194, 255, 0.3);
+
+  --status-bg: #202020;
+  --status-fg: #cccccc;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --row-radius: 4px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: 'Segoe UI Variable', 'Segoe UI', 'Inter', -apple-system, 'PingFang SC', sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', monospace;
+}
+
+[data-skin='win10-light'] {
+  --bg-ambient: #e5e5e5;
+  --bg-window: #ffffff;
+  --bg-titlebar: #ffffff;
+  --bg-tab-active: #f5f6f7;
+  --bg-tab-hover: #eef3f8;
+  --bg-toolbar: #f5f6f7;
+  --bg-subbar: #ffffff;
+  --bg-nav: #ffffff;
+  --bg-canvas: #ffffff;
+  --bg-inspector: #fbfbfc;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-btn-hover: #e5f3ff;
+  --bg-btn-active: #cce8ff;
+
+  --text-primary: #000000;
+  --text-secondary: #333333;
+  --text-muted: #6d6d6d;
+
+  --border-subtle: #d9d9d9;
+  --border-strong: #b8b8b8;
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 2px 3px 10px rgba(0, 0, 0, 0.18);
+
+  --accent: #0078d7;
+  --accent-hover: #005a9e;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: #e6e6e6;
+  --drive-bar-fill: #26a0da;
+  --drive-bar-crit: #da2626;
+
+  --row-hover: #e5f3ff;
+  --row-selected: #cce8ff;
+  --row-selected-border: #99d1ff;
+
+  --status-bg: #ffffff;
+  --status-fg: #222222;
+
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --row-radius: 0px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: 'Segoe UI', 'Inter', -apple-system, 'PingFang SC', sans-serif;
+  --font-mono: 'Consolas', 'JetBrains Mono', monospace;
+}
+
+[data-skin='jetbrains-dark'] {
+  --bg-ambient: #141517;
+  --bg-window: #1e1f22;
+  --bg-titlebar: #1e1f22;
+  --bg-tab-active: #2b2d30;
+  --bg-tab-hover: #26282b;
+  --bg-toolbar: #2b2d30;
+  --bg-subbar: #1e1f22;
+  --bg-nav: #2b2d30;
+  --bg-canvas: #2b2d30;
+  --bg-inspector: #2b2d30;
+  --bg-elevated: #313438;
+  --bg-input: #1e1f22;
+  --bg-btn-hover: rgba(255, 255, 255, 0.07);
+  --bg-btn-active: rgba(53, 116, 240, 0.25);
+
+  --text-primary: #dfe1e5;
+  --text-secondary: #b4b8bf;
+  --text-muted: #7a7e85;
+
+  --border-subtle: #393b40;
+  --border-strong: #4e5157;
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  --accent: #3574f0;
+  --accent-hover: #4682fa;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: #393b40;
+  --drive-bar-fill: #3574f0;
+  --drive-bar-crit: #e55765;
+
+  --row-hover: #35373b;
+  --row-selected: #2e436e;
+  --row-selected-border: #3574f0;
+
+  --status-bg: #1e1f22;
+  --status-fg: #9da0a8;
+
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --row-radius: 5px;
+  --island-gap: 6px;
+  --island-radius: 10px;
+
+  --font-ui: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+[data-skin='jetbrains-light'] {
+  --bg-ambient: #dfe1e5;
+  --bg-window: #ebecf0;
+  --bg-titlebar: #ebecf0;
+  --bg-tab-active: #ffffff;
+  --bg-tab-hover: #dfe1e5;
+  --bg-toolbar: #ffffff;
+  --bg-subbar: #ebecf0;
+  --bg-nav: #ffffff;
+  --bg-canvas: #ffffff;
+  --bg-inspector: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-input: #f7f8fa;
+  --bg-btn-hover: rgba(0, 0, 0, 0.055);
+  --bg-btn-active: rgba(53, 116, 240, 0.14);
+
+  --text-primary: #1e1f22;
+  --text-secondary: #494b50;
+  --text-muted: #7a7e85;
+
+  --border-subtle: #dfe1e5;
+  --border-strong: #c9ccd1;
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+
+  --accent: #3574f0;
+  --accent-hover: #2c65d8;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: #e1e3e8;
+  --drive-bar-fill: #3574f0;
+  --drive-bar-crit: #db3b4b;
+
+  --row-hover: #f2f5fc;
+  --row-selected: #d4e2ff;
+  --row-selected-border: #8eb2ff;
+
+  --status-bg: #ebecf0;
+  --status-fg: #494b50;
+
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --row-radius: 5px;
+  --island-gap: 6px;
+  --island-radius: 10px;
+
+  --font-ui: 'Inter', -apple-system, 'PingFang SC', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+[data-skin='vscode-dark'] {
+  --bg-ambient: #0e0e0e;
+  --bg-window: #181818;
+  --bg-titlebar: #181818;
+  --bg-tab-active: #1f1f1f;
+  --bg-tab-hover: #242424;
+  --bg-toolbar: #181818;
+  --bg-subbar: #181818;
+  --bg-nav: #181818;
+  --bg-canvas: #1f1f1f;
+  --bg-inspector: #181818;
+  --bg-elevated: #252526;
+  --bg-input: #2b2b2b;
+  --bg-btn-hover: #2a2d2e;
+  --bg-btn-active: #37373d;
+
+  --text-primary: #cccccc;
+  --text-secondary: #9d9d9d;
+  --text-muted: #767676;
+
+  --border-subtle: #2b2b2b;
+  --border-strong: #3c3c3c;
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+
+  --accent: #0078d4;
+  --accent-hover: #1a88e0;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: #313131;
+  --drive-bar-fill: #0078d4;
+  --drive-bar-crit: #f14c4c;
+
+  --row-hover: #2a2d2e;
+  --row-selected: #04395e;
+  --row-selected-border: #0078d4;
+
+  --status-bg: #0078d4;
+  --status-fg: #ffffff;
+
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --row-radius: 2px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+[data-skin='vscode-light'] {
+  --bg-ambient: #eaeaea;
+  --bg-window: #f8f8f8;
+  --bg-titlebar: #f3f3f3;
+  --bg-tab-active: #ffffff;
+  --bg-tab-hover: #eaeaea;
+  --bg-toolbar: #f8f8f8;
+  --bg-subbar: #f8f8f8;
+  --bg-nav: #f3f3f3;
+  --bg-canvas: #ffffff;
+  --bg-inspector: #f3f3f3;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-btn-hover: #e8e8e8;
+  --bg-btn-active: #d6ebff;
+
+  --text-primary: #3b3b3b;
+  --text-secondary: #616161;
+  --text-muted: #868686;
+
+  --border-subtle: #e5e5e5;
+  --border-strong: #cecece;
+  --glass-blur: none;
+  --specular-shadow: none;
+  --menu-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+
+  --accent: #005fb8;
+  --accent-hover: #004c94;
+  --accent-fg: #ffffff;
+  --drive-bar-bg: #e4e4e4;
+  --drive-bar-fill: #005fb8;
+  --drive-bar-crit: #d13438;
+
+  --row-hover: #f2f2f2;
+  --row-selected: #e8f2fc;
+  --row-selected-border: #005fb8;
+
+  --status-bg: #005fb8;
+  --status-fg: #ffffff;
+
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --row-radius: 2px;
+  --island-gap: 0px;
+  --island-radius: 0px;
+
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}

@@ -1,0 +1,20 @@
+[package]
+name = "macexplorer"
+version = "0.1.0"
+description = "MacExplorer — Windows 10/11 File Explorer for macOS & Linux"
+authors = ["MacExplorer Contributors"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "macexplorer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+macexplorer-core = { path = "../crates/macexplorer-core" }
+tauri = { version = "2.2", features = ["macos-private-api", "protocol-asset"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

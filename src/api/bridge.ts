@@ -1,0 +1,156 @@
+import { convertFileSrc, invoke as tauriInvoke } from '@tauri-apps/api/core';
+import type {
+  BatchUndoCheck,
+  ConflictStrategy,
+  CopyRedoItem,
+  CopyUndoItem,
+  CreateUndoCheck,
+  DirectoryListing,
+  DriveInfo,
+  ExtractZipResult,
+  FileChecksums,
+  FileEntry,
+  FilePreview,
+  ItemProperties,
+  RedoCopyBatchResult,
+  SubfolderItem,
+  SystemOverview,
+  TransferResult,
+  TransferredPair,
+  TrashResult,
+  UndoCopyBatchResult,
+  UndoTargetSnapshot,
+} from './types';
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+async function callBackend<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<T>(cmd, args);
+  }
+  const qs = encodeURIComponent(JSON.stringify(args));
+  const res = await fetch(`/api/invoke/${cmd}?p=${qs}`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`Command ${cmd} failed (${res.status}): ${text.slice(0, 120)}`);
+  }
+  if (!res.ok) {
+    const errObj = data as { error?: string } | null;
+    throw new Error(errObj?.error || `Command ${cmd} failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export function entryCacheKey(entry: FileEntry, refreshVersion = 0): string {
+  return `${entry.inode}_${entry.dev}_${entry.size}_${entry.modifiedMs ?? 'n'}_${refreshVersion}`;
+}
+
+export function getRawFileUrl(filePath: string, cacheBust?: string | number): string {
+  const base = isTauriRuntime()
+    ? convertFileSrc(filePath)
+    : `/api/raw?path=${encodeURIComponent(filePath)}`;
+  if (cacheBust === undefined || cacheBust === '') {
+    return base;
+  }
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}v=${encodeURIComponent(String(cacheBust))}`;
+}
+
+export const explorerApi = {
+  getSystemOverview: () => callBackend<SystemOverview>('get_system_overview'),
+  listDrives: () => callBackend<DriveInfo[]>('list_drives'),
+  listDirectory: (path: string, includeHidden: boolean) =>
+    callBackend<DirectoryListing>('list_directory', { path, includeHidden }),
+  listSubfolders: (path: string, includeHidden: boolean) =>
+    callBackend<SubfolderItem[]>('list_subfolders', { path, includeHidden }),
+  statEntry: (path: string) => callBackend<FileEntry>('stat_entry', { path }),
+  findExistingAncestor: (path: string) =>
+    callBackend<string>('find_existing_ancestor', { path }),
+  snapshotUndoTarget: (path: string) =>
+    callBackend<UndoTargetSnapshot>('snapshot_undo_target', { path }),
+  checkUndoTargets: (targets: UndoTargetSnapshot[]) =>
+    callBackend<BatchUndoCheck>('check_undo_targets', { targets }),
+  undoCopyBatch: (items: CopyUndoItem[]) =>
+    callBackend<UndoCopyBatchResult>('undo_copy_batch', { items }),
+  redoCopyBatch: (items: CopyRedoItem[]) =>
+    callBackend<RedoCopyBatchResult>('redo_copy_batch', { items }),
+  restoreUndoBackups: (backupIds: string[]) =>
+    callBackend<string[]>('restore_undo_backups', { backupIds }),
+  createFolder: (parentDir: string, baseName?: string) =>
+    callBackend<FileEntry>('create_folder', { parentDir, baseName }),
+  createFile: (parentDir: string, fileName: string, initialContent?: string) =>
+    callBackend<FileEntry>('create_file', { parentDir, fileName, initialContent }),
+  renameItem: (sourcePath: string, newName: string) =>
+    callBackend<FileEntry>('rename_item', { sourcePath, newName }),
+  transferItems: (
+    sources: string[],
+    destDir: string,
+    isMove: boolean,
+    strategy: ConflictStrategy = 'ask'
+  ) =>
+    callBackend<TransferResult>('transfer_items', {
+      sources,
+      destDir,
+      isMove,
+      strategy,
+    }),
+  transferPairs: (
+    pairs: TransferredPair[],
+    isMove: boolean,
+    strategy: ConflictStrategy = 'ask'
+  ) =>
+    callBackend<TransferResult>('transfer_pairs', {
+      pairs,
+      isMove,
+      strategy,
+    }),
+  checkUndoCreate: (params: {
+    path: string;
+    expectedInode: number;
+    expectedDev: number;
+    expectedIsDir: boolean;
+    expectedSize: number;
+    expectedModifiedMs: number | null;
+  }) => callBackend<CreateUndoCheck>('check_undo_create', params),
+  trashItems: (paths: string[], permanent = false) =>
+    callBackend<TrashResult>('trash_items', { paths, permanent }),
+  listTrash: () => callBackend<FileEntry[]>('list_trash'),
+  restoreTrashItems: (trashIds: string[]) =>
+    callBackend<TransferredPair[]>('restore_trash_items', { trashIds }),
+  emptyTrash: () => callBackend<{ deletedCount: number }>('empty_trash'),
+  setReadonly: (path: string, readonly: boolean) =>
+    callBackend<FileEntry>('set_readonly', { path, readonly }),
+  previewFile: (path: string) => callBackend<FilePreview>('preview_file', { path }),
+  getProperties: (path: string) => callBackend<ItemProperties>('get_properties', { path }),
+  computeChecksums: (path: string) => callBackend<FileChecksums>('compute_checksums', { path }),
+  compressToZip: (sources: string[], destZip?: string) =>
+    callBackend<FileEntry>('compress_to_zip', { sources, destZip }),
+  extractZip: (zipPath: string, destDir?: string, strategy: ConflictStrategy = 'ask') =>
+    callBackend<ExtractZipResult>('extract_zip', { zipPath, destDir, strategy }),
+  searchFiles: (params: {
+    rootPath: string;
+    query: string;
+    recursive: boolean;
+    includeHidden: boolean;
+    categoryFilter?: string;
+    maxResults?: number;
+  }) => callBackend<FileEntry[]>('search_files', params),
+  listGalleryImages: () => callBackend<FileEntry[]>('list_gallery_images'),
+  listRecentFiles: () => callBackend<FileEntry[]>('list_recent_files'),
+  openWithSystem: (path: string) =>
+    callBackend<{ message: string }>('open_with_system', { path }),
+  revealInFinder: (path: string) =>
+    callBackend<{ message: string }>('reveal_in_finder', { path }),
+  openInTerminal: (path: string) =>
+    callBackend<{ message: string }>('open_in_terminal', { path }),
+  setDefaultFileViewer: (enable: boolean) =>
+    callBackend<{ message: string }>('set_default_file_viewer', { enable }),
+};

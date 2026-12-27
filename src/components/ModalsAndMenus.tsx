@@ -1,0 +1,1461 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { explorerApi } from '../api/bridge';
+import type {
+  ClipboardState,
+  ConflictInfo,
+  ConflictStrategy,
+  ExplorerPreferences,
+  FileChecksums,
+  FileEntry,
+  ItemProperties,
+  SkinId,
+  SortField,
+  UILanguage,
+  ViewMode,
+} from '../api/types';
+import { CmdIcon, FileEntryIcon, FolderIcon } from '../icons/FluentIcons';
+import { formatBytes, formatDateTime, SKIN_CATALOG } from '../utils/format';
+import { getStrings, translateKind } from '../utils/i18n';
+
+// Tracks mounted modal order so pressing `Escape` always dismisses only the top-most modal.
+const activeDialogStack: string[] = [];
+
+/* ==================== Shared Stationary & Draggable Dialog Frame ==================== */
+const DraggableDialogFrame: React.FC<{
+  title: string;
+  width?: number;
+  height?: number;
+  onClose: () => void;
+  tabs?: { id: string; label: string }[];
+  activeTab?: string;
+  onSelectTab?: (id: string) => void;
+  footer: React.ReactNode;
+  children: React.ReactNode;
+}> = ({
+  title,
+  width = 456,
+  height,
+  onClose,
+  tabs,
+  activeTab,
+  onSelectTab,
+  footer,
+  children,
+}) => {
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const dialogId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const prevFocused = document.activeElement as HTMLElement | null;
+    activeDialogStack.push(dialogId);
+
+    // Move keyboard focus inside the newly opened dialog so background items lose active focus
+    const frameId = window.requestAnimationFrame(() => {
+      const dlg = dialogRef.current;
+      if (dlg && !dlg.contains(document.activeElement)) {
+        dlg.focus();
+      }
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const topId = activeDialogStack[activeDialogStack.length - 1];
+      if (topId !== dialogId) return;
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      window.removeEventListener('keydown', onKeyDown, true);
+      const idx = activeDialogStack.lastIndexOf(dialogId);
+      if (idx !== -1) {
+        activeDialogStack.splice(idx, 1);
+      }
+      // Restore focus to the element that triggered the modal once closed
+      window.requestAnimationFrame(() => {
+        if (prevFocused && prevFocused.isConnected && typeof prevFocused.focus === 'function') {
+          prevFocused.focus();
+        }
+      });
+    };
+  }, [dialogId]);
+
+  const startDrag = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    const startX = e.clientX - offset.x;
+    const startY = e.clientY - offset.y;
+    const onMove = (ev: MouseEvent) => {
+      setOffset({
+        x: ev.clientX - startX,
+        y: ev.clientY - startY,
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        className="win-dialog"
+        style={{
+          width,
+          height,
+          outline: 'none',
+          transform: `translate(${offset.x}px, ${offset.y}px)`,
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="win-dialog-header" onMouseDown={startDrag}>
+          <span className="nav-label">{title}</span>
+          <button type="button" className="icon-btn" onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        {tabs && tabs.length > 0 && (
+          <div className="win-dialog-tabs">
+            {tabs.map((tb) => (
+              <button
+                key={tb.id}
+                type="button"
+                className={`win-dialog-tab ${activeTab === tb.id ? 'active' : ''}`}
+                onClick={() => onSelectTab?.(tb.id)}
+              >
+                {tb.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="win-dialog-body">{children}</div>
+
+        <div className="win-dialog-footer">{footer}</div>
+      </div>
+    </div>
+  );
+};
+
+/* ==================== 1. Unified Settings Modal (Appearance, General & Language, System, Shortcuts) ==================== */
+export const UnifiedSettingsModal: React.FC<{
+  prefs: ExplorerPreferences;
+  onSelectSkin: (skin: SkinId) => void;
+  onUpdatePrefs: (patch: Partial<ExplorerPreferences>) => void;
+  onNotify: (msg: string) => void;
+  onClose: () => void;
+}> = ({ prefs, onSelectSkin, onUpdatePrefs, onNotify, onClose }) => {
+  const t = getStrings(prefs.language);
+  const zh = prefs.language === 'zh-CN';
+  const [tab, setTab] = useState<'appearance' | 'general' | 'system' | 'shortcuts'>('appearance');
+
+  const tabs = zh
+    ? [
+        { id: 'appearance', label: '外观与布局' },
+        { id: 'general', label: '常规与语言' },
+        { id: 'system', label: '查看与系统' },
+        { id: 'shortcuts', label: '快捷键' },
+      ]
+    : [
+        { id: 'appearance', label: 'Appearance' },
+        { id: 'general', label: 'General & Language' },
+        { id: 'system', label: 'View & System' },
+        { id: 'shortcuts', label: 'Shortcuts' },
+      ];
+
+  const shortcutRows = zh
+    ? [
+        ['Enter', '打开选中的文件夹或文件（告别 macOS 访达按回车变重命名！）'],
+        ['F2', '行内重命名（自动仅高亮主文件名，安全保留 .ext 扩展名）'],
+        ['Alt+D / Ctrl+L / F4', '聚焦地址栏输入完整路径（支持 /Users/... 与 C:\\...）'],
+        ['Backspace / Alt+Up', '返回上一级父目录'],
+        ['Alt+Left / Alt+Right', '在当前标签页浏览历史中后退 / 前进'],
+        ['Ctrl/⌘ + T / W', '新建资源管理器标签页 / 关闭当前标签页'],
+        ['鼠标中键点击文件夹', '在后台新标签页中打开文件夹'],
+        ['Ctrl/⌘ + C / X / V', '复制 / 剪切（图标置灰反馈）/ 粘贴（同目录自动生成副本）'],
+        ['Ctrl/⌘ + Shift + N', '新建文件夹并立即进入重命名输入状态'],
+        ['Ctrl/⌘ + Shift + C', '复制选中项目的完整路径到剪贴板'],
+        ['Delete / ⌘+Backspace', '将选中项目移入回收站（macOS 废纸篓）'],
+        ['Shift + Delete', '永久删除选中项目'],
+        ['Ctrl/⌘ + Z / Y', '撤销 / 重做上一步文件操作'],
+        ['Alt + Enter', '打开属性对话框（查看子文件统计与 SHA-256 校验值）'],
+        ['Alt+P / Alt+Shift+P', '开关右侧实时预览窗格 / 详细信息窗格'],
+        ['F5', '刷新当前目录'],
+      ]
+    : [
+        ['Enter', 'Open selected folder or file (fixes Finder rename trap!)'],
+        ['F2', 'Inline rename (auto-selects filename stem, preserves .ext)'],
+        ['Alt+D / Ctrl+L / F4', 'Focus Address Bar to type / paste full path (or C:\\...)'],
+        ['Backspace / Alt+Up', 'Go up one parent directory level'],
+        ['Alt+Left / Alt+Right', 'Navigate Back / Forward in tab history'],
+        ['Ctrl/⌘ + T / W', 'Open new Explorer tab / Close active tab'],
+        ['Middle-Click Folder', 'Open folder in a new background tab'],
+        ['Ctrl/⌘ + C / X / V', 'Copy / Cut (dimmed icon) / Paste (same-folder creates "- Copy")'],
+        ['Ctrl/⌘ + Shift + N', 'Create New Folder & immediately start inline rename'],
+        ['Ctrl/⌘ + Shift + C', 'Copy selected full POSIX path(s) to clipboard'],
+        ['Delete / ⌘+Backspace', 'Move selected items to Recycle Bin (macOS Trash)'],
+        ['Shift + Delete', 'Permanently delete selected items'],
+        ['Ctrl/⌘ + Z / Y', 'Undo / Redo file operations'],
+        ['Alt + Enter', 'Open Windows Properties dialog (size, counts, SHA-256)'],
+        ['Alt+P / Alt+Shift+P', 'Toggle Live Preview Pane / Details Pane'],
+        ['F5', 'Refresh current directory'],
+      ];
+
+  return (
+    <DraggableDialogFrame
+      title={zh ? 'MacExplorer 设置' : 'MacExplorer Settings'}
+      width={556}
+      height={536}
+      onClose={onClose}
+      tabs={tabs}
+      activeTab={tab}
+      onSelectTab={(id) => setTab(id as typeof tab)}
+      footer={
+        <button type="button" className="btn-primary" onClick={onClose}>
+          {t.okBtn}
+        </button>
+      }
+    >
+      {tab === 'appearance' && (
+        <>
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
+            {t.toolbarLayoutLabel}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.toolbarStyle === 'win11-command' ? 'var(--accent)' : undefined,
+                fontWeight: prefs.toolbarStyle === 'win11-command' ? 600 : 400,
+              }}
+              onClick={() => onUpdatePrefs({ toolbarStyle: 'win11-command' })}
+            >
+              {t.win11Bar} {prefs.toolbarStyle === 'win11-command' ? '✓' : ''}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.toolbarStyle === 'win10-ribbon' ? 'var(--accent)' : undefined,
+                fontWeight: prefs.toolbarStyle === 'win10-ribbon' ? 600 : 400,
+              }}
+              onClick={() => onUpdatePrefs({ toolbarStyle: 'win10-ribbon', ribbonPinned: true })}
+            >
+              {t.win10Ribbon} {prefs.toolbarStyle === 'win10-ribbon' ? '✓' : ''}
+            </button>
+          </div>
+
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginTop: 4 }}>
+            {t.windowControlsLabel}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.windowControlsStyle === 'macos' ? 'var(--accent)' : undefined,
+              }}
+              onClick={() => onUpdatePrefs({ windowControlsStyle: 'macos' })}
+            >
+              ● ● ● macOS {prefs.windowControlsStyle === 'macos' ? '✓' : ''}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.windowControlsStyle === 'windows' ? 'var(--accent)' : undefined,
+              }}
+              onClick={() => onUpdatePrefs({ windowControlsStyle: 'windows' })}
+            >
+              ─ □ ✕ Windows {prefs.windowControlsStyle === 'windows' ? '✓' : ''}
+            </button>
+          </div>
+
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginTop: 4 }}>
+            {t.visualSkinsLabel}
+          </div>
+          <div className="skin-cards-list" style={{ marginTop: 2 }}>
+            {SKIN_CATALOG.map((sk) => {
+              const active = prefs.skin === sk.id;
+              return (
+                <button
+                  key={sk.id}
+                  id={`skin-opt-${sk.id}`}
+                  type="button"
+                  className={`skin-option-card ${active ? 'selected' : ''}`}
+                  onClick={() => onSelectSkin(sk.id)}
+                >
+                  <div className="skin-swatch-preview" style={{ background: sk.swatchBg }}>
+                    <div
+                      className="skin-swatch-inner"
+                      style={{
+                        background: sk.swatchSurface,
+                        borderColor: sk.swatchAccent,
+                      }}
+                    />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: 12.5, color: 'var(--text-primary)' }}>
+                      {sk.name} {active ? '✓' : ''}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                      {sk.subtitle}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {tab === 'general' && (
+        <>
+          <div style={{ fontWeight: 600 }}>{t.uiLanguageLabel}</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.language === 'zh-CN' ? 'var(--accent)' : undefined,
+                fontWeight: prefs.language === 'zh-CN' ? 600 : 400,
+              }}
+              onClick={() => onUpdatePrefs({ language: 'zh-CN' })}
+            >
+              简体中文 (zh-CN) {prefs.language === 'zh-CN' ? '✓' : ''}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.language === 'en-US' ? 'var(--accent)' : undefined,
+                fontWeight: prefs.language === 'en-US' ? 600 : 400,
+              }}
+              onClick={() => onUpdatePrefs({ language: 'en-US' })}
+            >
+              English (en-US) {prefs.language === 'en-US' ? '✓' : ''}
+            </button>
+          </div>
+
+          <div className="menu-sep" />
+
+          <div style={{ fontWeight: 600 }}>{t.openExplorerTo}</div>
+          <select
+            value={prefs.defaultStartPage}
+            onChange={(e) =>
+              onUpdatePrefs({
+                defaultStartPage: e.target.value as 'explorer://home' | 'explorer://this-pc',
+              })
+            }
+            style={{
+              height: 32,
+              padding: '0 8px',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--border-strong)',
+              background: 'var(--bg-input)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <option value="explorer://home">{t.startHomeOpt}</option>
+            <option value="explorer://this-pc">{t.startThisPcOpt}</option>
+          </select>
+
+          <div className="menu-sep" />
+          <div style={{ fontWeight: 600 }}>{t.habitsSection}</div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={!prefs.singleClickToOpen}
+              onChange={(e) => onUpdatePrefs({ singleClickToOpen: !e.target.checked })}
+            />
+            {t.optDoubleClick}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.enterKeyOpens}
+              onChange={(e) => onUpdatePrefs({ enterKeyOpens: e.target.checked })}
+            />
+            {t.optEnterOpens}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.foldersBeforeFiles}
+              onChange={(e) => onUpdatePrefs({ foldersBeforeFiles: e.target.checked })}
+            />
+            {t.optFoldersFirst}
+          </label>
+        </>
+      )}
+
+      {tab === 'system' && (
+        <>
+          <div style={{ fontWeight: 600 }}>{t.viewAndMenuSection}</div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.showFileExtensions}
+              onChange={(e) => onUpdatePrefs({ showFileExtensions: e.target.checked })}
+            />
+            {t.fileNameExtensions}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.showHiddenFiles}
+              onChange={(e) => onUpdatePrefs({ showHiddenFiles: e.target.checked })}
+            />
+            {t.hiddenItems}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.showCheckboxes}
+              onChange={(e) => onUpdatePrefs({ showCheckboxes: e.target.checked })}
+            />
+            {t.itemCheckboxes}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.classicContextMenuDefault}
+              onChange={(e) => onUpdatePrefs({ classicContextMenuDefault: e.target.checked })}
+            />
+            {t.optClassicContext}
+          </label>
+
+          <div className="menu-sep" />
+          <div style={{ fontWeight: 600 }}>{t.macosIntegrationSection}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            {t.nsFileViewerHint}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={async () => {
+                const res = await explorerApi.setDefaultFileViewer(true);
+                onNotify(res.message);
+              }}
+            >
+              {t.setNsFileViewerBtn}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={async () => {
+                const res = await explorerApi.setDefaultFileViewer(false);
+                onNotify(res.message);
+              }}
+            >
+              {t.resetNsFileViewerBtn}
+            </button>
+          </div>
+        </>
+      )}
+
+      {tab === 'shortcuts' && (
+        <>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{t.shortcutsIntro}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {shortcutRows.map(([k, desc]) => (
+              <div
+                key={k}
+                className="kv-row"
+                style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: 5 }}
+              >
+                <code className="mono-meta" style={{ fontWeight: 600, color: 'var(--accent)' }}>
+                  {k}
+                </code>
+                <span className="kv-val">{desc}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 2. Windows 11 / 10 Context Menu ==================== */
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  targetEntry: FileEntry | null;
+}
+
+export const ExplorerContextMenu: React.FC<{
+  language: UILanguage;
+  menu: ContextMenuState;
+  classicByDefault: boolean;
+  isPinned: boolean;
+  clipboard: ClipboardState | null;
+  canUndo: boolean;
+  isTrashView: boolean;
+  isSpecialRoute: boolean;
+  onClose: () => void;
+  onOpenItem: (entry: FileEntry) => void;
+  onOpenInNewTab: (path: string) => void;
+  onShowPackageContents: (path: string) => void;
+  onTogglePin: (entry: FileEntry) => void;
+  onCut: () => void;
+  onCopy: () => void;
+  onPaste: () => void;
+  onRename: () => void;
+  onCopyPath: () => void;
+  onDelete: (permanent?: boolean) => void;
+  onRestoreTrashItem: (trashId: string) => void;
+  onCompressZip: () => void;
+  onExtractZip: () => void;
+  onOpenTerminal: () => void;
+  onRevealFinder: () => void;
+  onOpenProperties: () => void;
+  onNewFolder: () => void;
+  onNewTextFile: () => void;
+  onRefresh: () => void;
+  onUndo: () => void;
+  onSetViewMode: (m: ViewMode) => void;
+  onSetSort: (f: SortField) => void;
+}> = (props) => {
+  const { menu } = props;
+  const t = getStrings(props.language);
+  const [expandedClassic, setExpandedClassic] = useState(props.classicByDefault);
+
+  const left = Math.min(menu.x, window.innerWidth - 260);
+  const top = Math.min(menu.y, window.innerHeight - 390);
+  const entry = menu.targetEntry;
+
+  if (entry) {
+    return (
+      <div
+        className="floating-menu"
+        style={{ left, top, maxHeight: 'calc(100vh - 24px)', overflowY: 'auto' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {!expandedClassic && !props.isTrashView && (
+          <div className="ctx-quick-icons-row">
+            <button
+              type="button"
+              className="ctx-quick-icon-btn"
+              title={`${t.cut} (Ctrl+X)`}
+              onClick={() => {
+                props.onCut();
+                props.onClose();
+              }}
+            >
+              <CmdIcon name="cut" />
+            </button>
+            <button
+              type="button"
+              className="ctx-quick-icon-btn"
+              title={`${t.copy} (Ctrl+C)`}
+              onClick={() => {
+                props.onCopy();
+                props.onClose();
+              }}
+            >
+              <CmdIcon name="copy" />
+            </button>
+            <button
+              type="button"
+              className="ctx-quick-icon-btn"
+              title={`${t.rename} (F2)`}
+              onClick={() => {
+                props.onRename();
+                props.onClose();
+              }}
+            >
+              <CmdIcon name="rename" />
+            </button>
+            <button
+              type="button"
+              className="ctx-quick-icon-btn"
+              title={t.copyPath}
+              onClick={() => {
+                props.onCopyPath();
+                props.onClose();
+              }}
+            >
+              <CmdIcon name="share" />
+            </button>
+            <button
+              type="button"
+              className="ctx-quick-icon-btn"
+              title={t.deleteToTrash}
+              onClick={() => {
+                props.onDelete(false);
+                props.onClose();
+              }}
+            >
+              <CmdIcon name="delete" />
+            </button>
+          </div>
+        )}
+
+        {props.isTrashView ? (
+          <>
+            {entry.trashId && (
+              <button
+                type="button"
+                className="menu-item"
+                style={{ fontWeight: 600 }}
+                onClick={() => {
+                  props.onRestoreTrashItem(entry.trashId!);
+                  props.onClose();
+                }}
+              >
+                <span>{t.restoreToOriginal}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onDelete(true);
+                props.onClose();
+              }}
+            >
+              <span>{t.deletePermanently}</span>
+            </button>
+            <div className="menu-sep" />
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onOpenProperties();
+                props.onClose();
+              }}
+            >
+              <span>{t.properties}</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="menu-item"
+              style={{ fontWeight: 600 }}
+              onClick={() => {
+                props.onOpenItem(entry);
+                props.onClose();
+              }}
+            >
+              <span>{t.open}</span>
+              <span className="menu-shortcut">Enter</span>
+            </button>
+
+            {entry.isDir && !entry.isAppBundle && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  props.onOpenInNewTab(entry.path);
+                  props.onClose();
+                }}
+              >
+                <span>{t.openInNewTab}</span>
+              </button>
+            )}
+
+            {entry.isAppBundle && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  props.onShowPackageContents(entry.path);
+                  props.onClose();
+                }}
+              >
+                <span>{t.showPackageContents}</span>
+              </button>
+            )}
+
+            {entry.isDir && !entry.isAppBundle && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  props.onTogglePin(entry);
+                  props.onClose();
+                }}
+              >
+                <span>{props.isPinned ? t.unpinFromQuickAccess : t.pinToQuickAccess}</span>
+              </button>
+            )}
+
+            <div className="menu-sep" />
+
+            {entry.extension.toLowerCase() === 'zip' && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  props.onExtractZip();
+                  props.onClose();
+                }}
+              >
+                <span>{t.extractAll}...</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onCompressZip();
+                props.onClose();
+              }}
+            >
+              <span>{t.compressToZip}</span>
+            </button>
+
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onCopyPath();
+                props.onClose();
+              }}
+            >
+              <span>{t.copyPath}</span>
+              <span className="menu-shortcut">Ctrl+Shift+C</span>
+            </button>
+
+            {expandedClassic && (
+              <>
+                <div className="menu-sep" />
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    props.onCut();
+                    props.onClose();
+                  }}
+                >
+                  <span>{t.cut}</span>
+                  <span className="menu-shortcut">Ctrl+X</span>
+                </button>
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    props.onCopy();
+                    props.onClose();
+                  }}
+                >
+                  <span>{t.copy}</span>
+                  <span className="menu-shortcut">Ctrl+C</span>
+                </button>
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    props.onDelete(false);
+                    props.onClose();
+                  }}
+                >
+                  <span>{t.deleteToTrash}</span>
+                  <span className="menu-shortcut">Del</span>
+                </button>
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    props.onRename();
+                    props.onClose();
+                  }}
+                >
+                  <span>{t.rename}</span>
+                  <span className="menu-shortcut">F2</span>
+                </button>
+              </>
+            )}
+
+            <div className="menu-sep" />
+
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onOpenTerminal();
+                props.onClose();
+              }}
+            >
+              <span>{t.openInTerminal}</span>
+            </button>
+
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onRevealFinder();
+                props.onClose();
+              }}
+            >
+              <span>{t.revealInFinder}</span>
+            </button>
+
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onOpenProperties();
+                props.onClose();
+              }}
+            >
+              <span>{t.properties}</span>
+              <span className="menu-shortcut">Alt+Enter</span>
+            </button>
+
+            {!expandedClassic && (
+              <>
+                <div className="menu-sep" />
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => setExpandedClassic(true)}
+                >
+                  <span>{t.showMoreOptions}</span>
+                  <span className="menu-shortcut">Shift+F10</span>
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="floating-menu"
+      style={{ left, top }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="menu-item"
+        onClick={() => {
+          props.onSetViewMode('details');
+          props.onClose();
+        }}
+      >
+        <span>{t.view}: {t.viewLabels.details}</span>
+      </button>
+      <button
+        type="button"
+        className="menu-item"
+        onClick={() => {
+          props.onSetViewMode('large-icons');
+          props.onClose();
+        }}
+      >
+        <span>{t.view}: {t.viewLabels['large-icons']}</span>
+      </button>
+      <button
+        type="button"
+        className="menu-item"
+        onClick={() => {
+          props.onSetSort('name');
+          props.onClose();
+        }}
+      >
+        <span>{t.sortByHeader}: {t.colName}</span>
+      </button>
+      <button
+        type="button"
+        className="menu-item"
+        onClick={() => {
+          props.onRefresh();
+          props.onClose();
+        }}
+      >
+        <span>{t.refresh.split(' (')[0]}</span>
+        <span className="menu-shortcut">F5</span>
+      </button>
+
+      {!props.isSpecialRoute && (
+        <>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            className="menu-item"
+            disabled={!props.clipboard}
+            onClick={() => {
+              props.onPaste();
+              props.onClose();
+            }}
+          >
+            <span>{t.paste}</span>
+            <span className="menu-shortcut">Ctrl+V</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            disabled={!props.canUndo}
+            onClick={() => {
+              props.onUndo();
+              props.onClose();
+            }}
+          >
+            <span>{t.undo}</span>
+            <span className="menu-shortcut">Ctrl+Z</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              props.onNewFolder();
+              props.onClose();
+            }}
+          >
+            <span className="menu-item-left">
+              <FolderIcon size={15} /> {t.newFolder}
+            </span>
+            <span className="menu-shortcut">Ctrl+Shift+N</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              props.onNewTextFile();
+              props.onClose();
+            }}
+          >
+            <span>{t.textDocItem}</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              props.onOpenTerminal();
+              props.onClose();
+            }}
+          >
+            <span>{t.openInTerminal}</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              props.onOpenProperties();
+              props.onClose();
+            }}
+          >
+            <span>{t.properties}</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
+
+/* ==================== 3. Windows Properties Modal (Alt+Enter — Fixed Stationary Dimensions!) ==================== */
+export const PropertiesModal: React.FC<{
+  language: UILanguage;
+  targetPath: string;
+  onClose: () => void;
+  onRenamedOrUpdated: () => void;
+}> = ({ language, targetPath, onClose, onRenamedOrUpdated }) => {
+  const t = getStrings(language);
+  const [tab, setTab] = useState<'general' | 'security'>('general');
+  const [propsData, setPropsData] = useState<ItemProperties | null>(null);
+  const [editName, setEditName] = useState('');
+  const [readonlyVal, setReadonlyVal] = useState(false);
+  const [hashes, setHashes] = useState<FileChecksums | null>(null);
+  const [loadingHashes, setLoadingHashes] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    explorerApi
+      .getProperties(targetPath)
+      .then((res) => {
+        setPropsData(res);
+        setEditName(res.name);
+        setReadonlyVal(res.isReadonly);
+      })
+      .catch((e) => setErrorMsg(String(e)));
+  }, [targetPath]);
+
+  const handleSave = async () => {
+    if (!propsData) {
+      onClose();
+      return;
+    }
+    try {
+      let currentPath = propsData.path;
+      if (editName.trim() && editName.trim() !== propsData.name && propsData.path !== '/') {
+        const renamed = await explorerApi.renameItem(propsData.path, editName.trim());
+        currentPath = renamed.path;
+      }
+      if (readonlyVal !== propsData.isReadonly) {
+        await explorerApi.setReadonly(currentPath, readonlyVal);
+      }
+      onRenamedOrUpdated();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const computeHashes = async () => {
+    if (!propsData || propsData.isDir) return;
+    setLoadingHashes(true);
+    try {
+      const res = await explorerApi.computeChecksums(propsData.path);
+      setHashes(res);
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setLoadingHashes(false);
+    }
+  };
+
+  return (
+    <DraggableDialogFrame
+      title={propsData ? `${propsData.name} - ${t.propertiesSuffix}` : t.propertiesSuffix}
+      width={456}
+      height={488}
+      onClose={onClose}
+      tabs={[
+        { id: 'general', label: t.tabGeneral },
+        { id: 'security', label: t.tabPermissionsHash },
+      ]}
+      activeTab={tab}
+      onSelectTab={(id) => setTab(id as 'general' | 'security')}
+      footer={
+        <>
+          <button type="button" className="btn-primary" onClick={handleSave}>
+            {t.okBtn}
+          </button>
+          <button type="button" className="btn-secondary" onClick={onClose}>
+            {t.cancelBtn}
+          </button>
+        </>
+      }
+    >
+      {errorMsg && <div style={{ color: '#ef4444', fontSize: 12 }}>{errorMsg}</div>}
+
+      {!propsData ? (
+        <div style={{ padding: 20, color: 'var(--text-muted)' }}>...</div>
+      ) : tab === 'general' ? (
+        <>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              paddingBottom: 10,
+              borderBottom: '1px solid var(--border-subtle)',
+            }}
+          >
+            {propsData.isDir ? (
+              <FolderIcon size={38} />
+            ) : (
+              <FileEntryIcon
+                entry={{
+                  name: propsData.name,
+                  path: propsData.path,
+                  parentPath: propsData.location,
+                  isDir: propsData.isDir,
+                  isSymlink: propsData.isSymlink,
+                  isAppBundle: propsData.category === 'app',
+                  isHidden: propsData.isHidden,
+                  isReadonly: propsData.isReadonly,
+                  extension: propsData.name.split('.').pop() || '',
+                  kind: propsData.kind,
+                  category: propsData.category,
+                  size: propsData.sizeBytes,
+                  inode: 0,
+                  dev: 0,
+                  modifiedMs: propsData.modifiedMs,
+                  createdMs: propsData.createdMs,
+                  accessedMs: propsData.accessedMs,
+                  permissions: propsData.permissions,
+                  modeOctal: propsData.modeOctal,
+                }}
+                size={38}
+              />
+            )}
+            <input
+              className="inline-rename-input"
+              style={{ maxWidth: 'none', flex: 1, height: 28 }}
+              value={editName}
+              disabled={propsData.path === '/'}
+              onChange={(e) => setEditName(e.target.value)}
+            />
+          </div>
+
+          <div className="kv-row">
+            <span className="kv-key">{t.colType}:</span>
+            <span className="kv-val">{translateKind(propsData.kind, language)}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">{t.colLocation}:</span>
+            <span className="kv-val mono-meta">{propsData.location}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">{t.colSize}:</span>
+            <span className="kv-val mono-meta">
+              {formatBytes(propsData.sizeBytes)} ({propsData.sizeBytes.toLocaleString()} B)
+            </span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">{t.sizeOnDisk}:</span>
+            <span className="kv-val mono-meta">
+              {formatBytes(propsData.sizeOnDiskBytes)} ({propsData.sizeOnDiskBytes.toLocaleString()} B)
+            </span>
+          </div>
+
+          {propsData.isDir && (
+            <div className="kv-row">
+              <span className="kv-key">{t.folders}:</span>
+              <span className="kv-val">
+                {t.containsCounts(propsData.fileCount, propsData.folderCount)}
+              </span>
+            </div>
+          )}
+
+          <div className="menu-sep" />
+
+          <div className="kv-row">
+            <span className="kv-key">{t.createdLabel}:</span>
+            <span className="kv-val mono-meta">{formatDateTime(propsData.createdMs)}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">{t.modifiedLabel}:</span>
+            <span className="kv-val mono-meta">{formatDateTime(propsData.modifiedMs)}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">{t.accessedLabel}:</span>
+            <span className="kv-val mono-meta">{formatDateTime(propsData.accessedMs)}</span>
+          </div>
+
+          <div className="menu-sep" />
+
+          <div className="kv-row" style={{ alignItems: 'center' }}>
+            <span className="kv-key">{t.attributesLabel}:</span>
+            <div style={{ display: 'flex', gap: 14 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <input
+                  type="checkbox"
+                  checked={readonlyVal}
+                  onChange={(e) => setReadonlyVal(e.target.checked)}
+                />
+                {t.readonlyAttr}
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, opacity: 0.7 }}>
+                <input type="checkbox" checked={propsData.isHidden} readOnly />
+                {t.hiddenAttr}
+              </label>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="kv-row">
+            <span className="kv-key">{t.colPermissions}:</span>
+            <span className="kv-val mono-meta">{propsData.permissions}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">Octal:</span>
+            <span className="kv-val mono-meta">{propsData.modeOctal}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">{t.colLocation}:</span>
+            <span className="kv-val mono-meta">{propsData.path}</span>
+          </div>
+
+          {!propsData.isDir && (
+            <>
+              <div className="menu-sep" />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>SHA-256 / MD5 (Rust)</strong>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={loadingHashes}
+                  onClick={computeHashes}
+                >
+                  {loadingHashes ? '...' : t.calcHashesBtn}
+                </button>
+              </div>
+              {hashes && (
+                <div className="preview-code-box" style={{ fontSize: 11, maxHeight: 165 }}>
+                  <div><strong>MD5:</strong> {hashes.md5}</div>
+                  <div style={{ marginTop: 6 }}><strong>SHA-1:</strong> {hashes.sha1}</div>
+                  <div style={{ marginTop: 6 }}><strong>SHA-256:</strong> {hashes.sha256}</div>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 4. Conflict Resolution Modal ==================== */
+export const ConflictModal: React.FC<{
+  language: UILanguage;
+  conflicts: ConflictInfo[];
+  contextMode?: 'transfer' | 'extract-zip' | 'undo-move' | 'redo-move';
+  onResolve: (strategy: ConflictStrategy) => void;
+  onCancel: () => void;
+}> = ({ language, conflicts, contextMode = 'transfer', onResolve, onCancel }) => {
+  const t = getStrings(language);
+  const zh = language === 'zh-CN';
+  const isExtract = contextMode === 'extract-zip';
+  const firstName = conflicts[0]?.name || '';
+  const hasExisting = conflicts.some((c) => c.conflictKind !== 'intraBatch');
+  const hasIntraBatch = conflicts.some((c) => c.conflictKind === 'intraBatch');
+  const isPureIntraBatch = hasIntraBatch && !hasExisting;
+
+  const dialogTitle = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? '压缩包内包含同名条目'
+        : 'Duplicate Entries in ZIP Archive'
+      : zh
+      ? '选中的来源项目中存在同名项'
+      : 'Duplicate Names in Selection'
+    : hasIntraBatch && hasExisting
+    ? zh
+      ? '替换或跳过同名冲突'
+      : 'Resolve Duplicate Name Conflicts'
+    : t.conflictTitle;
+
+  const dialogDesc = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? `当前压缩包内包含 ${conflicts.length} 处同名条目（如“${firstName}”），无法以相同名称提取到同一目标目录：`
+        : `The ZIP archive contains ${conflicts.length} duplicate entry name(s) (e.g. "${firstName}") targeting the same folder:`
+      : zh
+      ? `当前选中的不同目录项目中包含 ${conflicts.length} 处同名冲突（如“${firstName}”），无法以相同名称写入同一目标目录：`
+      : `The selected items from different folders contain ${conflicts.length} duplicate name(s) (e.g. "${firstName}") targeting the same folder:`
+    : hasIntraBatch && hasExisting
+    ? isExtract
+      ? zh
+        ? `目标目录已有同名项目，且压缩包内也包含同名条目（共 ${conflicts.length} 处冲突，如“${firstName}”）：`
+        : `Both the destination folder and the ZIP archive contain matching names (${conflicts.length} conflicts, e.g. "${firstName}"):`
+      : zh
+      ? `目标目录已有同名项目，且当前选中批次内也包含同名来源项（共 ${conflicts.length} 处冲突，如“${firstName}”）：`
+      : `Both the destination folder and your selection contain matching names (${conflicts.length} conflicts, e.g. "${firstName}"):`
+    : t.conflictDesc(conflicts.length, firstName);
+
+  const replaceTitle = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? '仅保留压缩包中后一个同名条目'
+        : 'Extract only the later entry in archive'
+      : zh
+      ? '仅保留批次中后一个同名项'
+      : 'Use the later item in selection'
+    : t.conflictReplace;
+  const replaceSub = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? '跳过前一个同名条目，仅将压缩包中靠后的同名文件写入目标目录'
+        : 'Skip the earlier duplicate archive entry and extract only the later one'
+      : zh
+      ? '跳过前一个同名来源项，仅将靠后的同名项目写入目标目录'
+      : 'Skip the earlier duplicate source item and write only the later one'
+    : isExtract
+    ? zh
+      ? '用压缩包内的文件替换目标中的同名文件'
+      : 'Overwrite existing items in the destination with files from the ZIP archive'
+    : t.conflictReplaceSub;
+
+  const skipTitle = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? '跳过后续重复的同名条目'
+        : 'Skip subsequent duplicate entries'
+      : zh
+      ? '跳过后续重复的同名项'
+      : 'Skip subsequent duplicate items'
+    : t.conflictSkip;
+  const skipSub = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? '保留压缩包中的第一个条目，跳过其余重名条目'
+        : 'Extract the first archive entry and skip subsequent entries sharing the same name'
+      : zh
+      ? '保留批次中的第一个项目，跳过其余重名的来源项'
+      : 'Keep the first source item and skip subsequent items sharing the same name'
+    : t.conflictSkipSub;
+
+  const keepBothTitle = isPureIntraBatch
+    ? zh
+      ? '保留全部项目（自动重命名副本）'
+      : 'Keep all items (auto-rename copies)'
+    : t.conflictKeepBoth;
+  const keepBothSub = isPureIntraBatch
+    ? isExtract
+      ? zh
+        ? '自动为重名条目添加“ - Copy”后缀，完整提取压缩包内的所有文件'
+        : 'Append " - Copy" suffixes so all entries in the archive are extracted'
+      : zh
+      ? '自动为重名项添加“ - Copy”后缀，完整保留所有选中的来源文件'
+      : 'Append " - Copy" suffixes so all selected source items are preserved'
+    : isExtract
+    ? zh
+      ? '保留目标位置原有文件，并为解压出的同名文件自动生成“ - Copy”副本'
+      : 'Keep existing destination files and extract incoming conflicts with " - Copy" suffixes'
+    : t.conflictKeepBothSub;
+
+  return (
+    <DraggableDialogFrame
+      title={dialogTitle}
+      width={468}
+      onClose={onCancel}
+      footer={
+        <button type="button" className="btn-secondary" onClick={onCancel}>
+          {t.cancelBtn}
+        </button>
+      }
+    >
+      <div>{dialogDesc}</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+        <button
+          type="button"
+          className="skin-option-card"
+          onClick={() => onResolve('replace')}
+        >
+          <div>
+            <strong>{replaceTitle}</strong>
+            <div className="card-meta-sub">{replaceSub}</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          className="skin-option-card"
+          onClick={() => onResolve('skip')}
+        >
+          <div>
+            <strong>{skipTitle}</strong>
+            <div className="card-meta-sub">{skipSub}</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          className="skin-option-card"
+          onClick={() => onResolve('keepBoth')}
+        >
+          <div>
+            <strong>{keepBothTitle}</strong>
+            <div className="card-meta-sub">{keepBothSub}</div>
+          </div>
+        </button>
+      </div>
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 5. ZIP Extract All Wizard Modal ==================== */
+export const ExtractZipModal: React.FC<{
+  language: UILanguage;
+  zipEntry: FileEntry;
+  onConfirm: (destDir: string, openWhenComplete: boolean) => void;
+  onClose: () => void;
+}> = ({ language, zipEntry, onConfirm, onClose }) => {
+  const t = getStrings(language);
+  const defaultDir = `${zipEntry.parentPath}/${zipEntry.name.replace(/\.zip$/i, '')}`;
+  const [dest, setDest] = useState(defaultDir);
+  const [openAfter, setOpenAfter] = useState(true);
+
+  return (
+    <DraggableDialogFrame
+      title={t.extractTitle}
+      width={460}
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => onConfirm(dest, openAfter)}
+          >
+            {t.extractBtn}
+          </button>
+          <button type="button" className="btn-secondary" onClick={onClose}>
+            {t.cancelBtn}
+          </button>
+        </>
+      }
+    >
+      <div>{t.extractDesc}</div>
+      <input
+        className="inline-rename-input"
+        style={{ maxWidth: 'none', width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+        value={dest}
+        onChange={(e) => setDest(e.target.value)}
+      />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 4 }}>
+        <input
+          type="checkbox"
+          checked={openAfter}
+          onChange={(e) => setOpenAfter(e.target.checked)}
+        />
+        {t.extractShowWhenComplete}
+      </label>
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 6. Safety Confirmation Modal (e.g. Undo Modified / Replaced Item) ==================== */
+export const ConfirmActionModal: React.FC<{
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}> = ({ title, message, confirmLabel, cancelLabel, onConfirm, onCancel }) => {
+  return (
+    <DraggableDialogFrame
+      title={title}
+      width={440}
+      onClose={onCancel}
+      footer={
+        <>
+          <button type="button" className="btn-primary" onClick={onConfirm}>
+            {confirmLabel}
+          </button>
+          <button type="button" className="btn-secondary" onClick={onCancel}>
+            {cancelLabel}
+          </button>
+        </>
+      }
+    >
+      <div style={{ lineHeight: 1.55, fontSize: 13 }}>{message}</div>
+    </DraggableDialogFrame>
+  );
+};

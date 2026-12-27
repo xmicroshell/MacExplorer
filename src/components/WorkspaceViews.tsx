@@ -1,0 +1,979 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { entryCacheKey, getRawFileUrl } from '../api/bridge';
+import type {
+  ClipboardState,
+  DriveInfo,
+  ExplorerPreferences,
+  FileEntry,
+  GroupByField,
+  KnownFolder,
+  SortDirection,
+  SortField,
+  ViewMode,
+} from '../api/types';
+import { DriveFluentIcon, FileEntryIcon, FolderIcon } from '../icons/FluentIcons';
+import {
+  displayFileName,
+  formatBytes,
+  formatDateTime,
+  formatDriveCapacity,
+  groupEntries,
+} from '../utils/format';
+import { getStrings, translateFolderName, translateKind } from '../utils/i18n';
+
+interface WorkspaceViewsProps {
+  currentLocation: string;
+  refreshVersion: number;
+  entries: FileEntry[];
+  recentFiles: FileEntry[];
+  galleryImages: FileEntry[];
+  pinnedFolders: KnownFolder[];
+  allKnownFolders: KnownFolder[];
+  drives: DriveInfo[];
+  selectedPaths: Set<string>;
+  renamingPath: string | null;
+  clipboard: ClipboardState | null;
+  viewMode: ViewMode;
+  sortField: SortField;
+  sortDir: SortDirection;
+  groupBy: GroupByField;
+  prefs: ExplorerPreferences;
+  isSearchActive: boolean;
+  searchQuery: string;
+  onSelectItem: (path: string, multiToggle: boolean, rangeSelect: boolean) => void;
+  onSetSelectedPaths: (paths: Set<string>) => void;
+  onActivateItem: (entry: FileEntry) => void;
+  onNavigate: (loc: string) => void;
+  onOpenInNewTab: (loc: string) => void;
+  onContextMenuItem: (e: React.MouseEvent, entry: FileEntry) => void;
+  onContextMenuBackground: (e: React.MouseEvent) => void;
+  onCommitRename: (oldPath: string, newName: string) => void;
+  onCancelRename: () => void;
+  onSetSort: (field: SortField) => void;
+  onDropPathsToFolder: (paths: string[], destDir: string) => void;
+  onRestoreTrash: (trashIds?: string[]) => void;
+  onEmptyTrash: () => void;
+}
+
+const InlineRenameBox: React.FC<{
+  entry: FileEntry;
+  onCommit: (newName: string) => void;
+  onCancel: () => void;
+}> = ({ entry, onCommit, onCancel }) => {
+  const [val, setVal] = useState(entry.name);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    if (!entry.isDir && entry.extension && entry.name.includes('.') && !entry.name.startsWith('.')) {
+      const dotIdx = entry.name.lastIndexOf('.');
+      el.setSelectionRange(0, dotIdx > 0 ? dotIdx : entry.name.length);
+    } else {
+      el.select();
+    }
+  }, [entry]);
+
+  return (
+    <input
+      ref={inputRef}
+      className="inline-rename-input"
+      value={val}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onChange={(e) => setVal(e.target.value)}
+      onBlur={() => {
+        if (val.trim() && val.trim() !== entry.name) {
+          onCommit(val.trim());
+        } else {
+          onCancel();
+        }
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (val.trim() && val.trim() !== entry.name) {
+            onCommit(val.trim());
+          } else {
+            onCancel();
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
+    />
+  );
+};
+
+export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
+  const {
+    currentLocation,
+    entries,
+    recentFiles,
+    galleryImages,
+    pinnedFolders,
+    allKnownFolders,
+    drives,
+    selectedPaths,
+    renamingPath,
+    clipboard,
+    viewMode,
+    sortField,
+    sortDir,
+    groupBy,
+    prefs,
+    isSearchActive,
+    searchQuery,
+  } = props;
+
+  const t = getStrings(prefs.language);
+
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [colWidths, setColWidths] = useState({
+    name: 225,
+    modified: 136,
+    type: 140,
+    size: 86,
+    permissions: 128,
+  });
+  const [galleryZoom, setGalleryZoom] = useState(190);
+  const [dropHoverPath, setDropHoverPath] = useState<string | null>(null);
+  const [selectedDrive, setSelectedDrive] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(
+    null
+  );
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleGroup = (k: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [k]: !prev[k] }));
+  };
+
+  const startColumnResize = (e: React.MouseEvent, col: keyof typeof colWidths) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = colWidths[col];
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(75, startW + (ev.clientX - startX));
+      setColWidths((prev) => ({ ...prev, [col]: next }));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleCanvasMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (
+      target.closest('[data-entry-path]') ||
+      target.closest('.known-folder-card') ||
+      target.closest('.drive-tile') ||
+      target.closest('.group-header') ||
+      target.closest('thead') ||
+      target.closest('input') ||
+      target.closest('button')
+    ) {
+      return;
+    }
+
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      props.onSetSelectedPaths(new Set());
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+
+    const onMove = (ev: MouseEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) {
+        return;
+      }
+      active = true;
+      const rect = {
+        x1: Math.min(startX, ev.clientX),
+        y1: Math.min(startY, ev.clientY),
+        x2: Math.max(startX, ev.clientX),
+        y2: Math.max(startY, ev.clientY),
+      };
+      setMarquee(rect);
+
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const nodes = container.querySelectorAll<HTMLElement>('[data-entry-path]');
+      const hit = new Set<string>();
+      nodes.forEach((node) => {
+        const r = node.getBoundingClientRect();
+        const intersects = !(
+          r.right < rect.x1 ||
+          r.left > rect.x2 ||
+          r.bottom < rect.y1 ||
+          r.top > rect.y2
+        );
+        const p = node.getAttribute('data-entry-path');
+        if (intersects && p) {
+          hit.add(p);
+        }
+      });
+      props.onSetSelectedPaths(hit);
+    };
+
+    const onUp = () => {
+      setMarquee(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const isCutItem = (path: string) => Boolean(clipboard?.isCut && clipboard.paths.includes(path));
+
+  const handleEntryClick = (e: React.MouseEvent, entry: FileEntry) => {
+    e.stopPropagation();
+    const multi = e.ctrlKey || e.metaKey;
+    const range = e.shiftKey;
+    props.onSelectItem(entry.path, multi, range);
+    if (prefs.singleClickToOpen && !multi && !range && renamingPath !== entry.path) {
+      props.onActivateItem(entry);
+    }
+  };
+
+  const handleEntryDoubleClick = (e: React.MouseEvent, entry: FileEntry) => {
+    e.stopPropagation();
+    if (!prefs.singleClickToOpen && renamingPath !== entry.path) {
+      props.onActivateItem(entry);
+    }
+  };
+
+  const bindDragSource = (entry: FileEntry) => ({
+    draggable: renamingPath !== entry.path,
+    onDragStart: (e: React.DragEvent) => {
+      const draggingPaths = selectedPaths.has(entry.path)
+        ? Array.from(selectedPaths)
+        : [entry.path];
+      e.dataTransfer.setData('application/x-macexplorer-paths', JSON.stringify(draggingPaths));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    },
+  });
+
+  const bindFolderDropTarget = (entry: FileEntry) => {
+    if (!entry.isDir || entry.isAppBundle) return {};
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropHoverPath(entry.path);
+      },
+      onDragLeave: () => setDropHoverPath(null),
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropHoverPath(null);
+        const raw = e.dataTransfer.getData('application/x-macexplorer-paths');
+        if (raw) {
+          try {
+            const paths = JSON.parse(raw) as string[];
+            props.onDropPathsToFolder(paths, entry.path);
+          } catch {
+            // ignore
+          }
+        }
+      },
+    };
+  };
+
+  /* -------------------- Special Route 1: HOME -------------------- */
+  if (currentLocation === 'explorer://home' && !isSearchActive) {
+    const qaCollapsed = Boolean(collapsedGroups['home-qa']);
+    const recCollapsed = Boolean(collapsedGroups['home-recent']);
+    return (
+      <main
+        className={`main-canvas ${prefs.compactView ? 'explorer-compact' : ''}`}
+        onContextMenu={props.onContextMenuBackground}
+      >
+        <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
+          <section className="group-section">
+            <div className="group-header" onClick={() => toggleGroup('home-qa')}>
+              <span>{qaCollapsed ? '▸' : '▾'}</span>
+              <span>{t.quickAccess}</span>
+              <span className="group-count">({pinnedFolders.length})</span>
+              <div className="group-header-line" />
+            </div>
+            {!qaCollapsed && (
+              <div className="thispc-folders-grid">
+                {pinnedFolders.map((pf) => (
+                  <div
+                    key={pf.path}
+                    className="known-folder-card"
+                    onClick={() => {
+                      if (prefs.singleClickToOpen) props.onNavigate(pf.path);
+                    }}
+                    onDoubleClick={() => props.onNavigate(pf.path)}
+                    onAuxClick={(e) => e.button === 1 && props.onOpenInNewTab(pf.path)}
+                    title={pf.path}
+                  >
+                    <FolderIcon size={36} badge={pf.kind} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 13,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {translateFolderName(pf.name, prefs.language)}
+                      </div>
+                      <div className="card-meta-sub">{pf.path}</div>
+                    </div>
+                    <span style={{ opacity: 0.65 }}>📌</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="group-section">
+            <div className="group-header" onClick={() => toggleGroup('home-recent')}>
+              <span>{recCollapsed ? '▸' : '▾'}</span>
+              <span>{t.recentFiles}</span>
+              <span className="group-count">({recentFiles.length})</span>
+              <div className="group-header-line" />
+            </div>
+            {!recCollapsed && (
+              <table className="details-table">
+                <thead className="details-thead">
+                  <tr>
+                    <th className="details-th" style={{ width: '40%' }}>{t.colName}</th>
+                    <th className="details-th" style={{ width: '34%' }}>{t.colLocation}</th>
+                    <th className="details-th" style={{ width: '16%' }}>{t.colDateModified}</th>
+                    <th className="details-th col-size" style={{ width: '10%' }}>{t.colSize}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentFiles.map((entry) => {
+                    const selected = selectedPaths.has(entry.path);
+                    return (
+                      <tr
+                        key={entry.path}
+                        data-entry-path={entry.path}
+                        className={`details-row ${selected ? 'selected' : ''}`}
+                        onClick={(e) => handleEntryClick(e, entry)}
+                        onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+                        onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                      >
+                        <td>
+                          <div className="cell-name-inner">
+                            <FileEntryIcon entry={entry} size={18} />
+                            <span>{displayFileName(entry, prefs.showFileExtensions)}</span>
+                          </div>
+                        </td>
+                        <td className="mono-meta">{entry.parentPath}</td>
+                        <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
+                        <td className="mono-meta" style={{ textAlign: 'right' }}>
+                          {formatBytes(entry.size, entry.isDir)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </section>
+        </div>
+      </main>
+    );
+  }
+
+  /* -------------------- Special Route 2: THIS PC -------------------- */
+  if (currentLocation === 'explorer://this-pc' && !isSearchActive) {
+    const foldersCollapsed = Boolean(collapsedGroups['pc-folders']);
+    const drivesCollapsed = Boolean(collapsedGroups['pc-drives']);
+    return (
+      <main
+        className={`main-canvas ${prefs.compactView ? 'explorer-compact' : ''}`}
+        onContextMenu={props.onContextMenuBackground}
+      >
+        <div className="workspace-scroll" ref={scrollContainerRef}>
+          <section className="group-section">
+            <div className="group-header" onClick={() => toggleGroup('pc-folders')}>
+              <span>{foldersCollapsed ? '▸' : '▾'}</span>
+              <span>{t.folders}</span>
+              <span className="group-count">({allKnownFolders.length})</span>
+              <div className="group-header-line" />
+            </div>
+            {!foldersCollapsed && (
+              <div className="thispc-folders-grid">
+                {allKnownFolders.map((kf) => (
+                  <div
+                    key={kf.path}
+                    className="known-folder-card"
+                    onClick={() => {
+                      if (prefs.singleClickToOpen) props.onNavigate(kf.path);
+                    }}
+                    onDoubleClick={() => props.onNavigate(kf.path)}
+                    onAuxClick={(e) => e.button === 1 && props.onOpenInNewTab(kf.path)}
+                  >
+                    <FolderIcon size={36} badge={kf.kind} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        {translateFolderName(kf.name, prefs.language)}
+                      </div>
+                      <div className="card-meta-sub">{t.systemFolder}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="group-section">
+            <div className="group-header" onClick={() => toggleGroup('pc-drives')}>
+              <span>{drivesCollapsed ? '▸' : '▾'}</span>
+              <span>{t.devicesAndDrives}</span>
+              <span className="group-count">({drives.length})</span>
+              <div className="group-header-line" />
+            </div>
+            {!drivesCollapsed && (
+              <div className="drives-grid">
+                {drives.map((drv) => {
+                  const pct =
+                    drv.totalBytes > 0
+                      ? Math.min(100, Math.round((drv.usedBytes / drv.totalBytes) * 100))
+                      : 0;
+                  const critical = pct >= 90;
+                  return (
+                    <div
+                      key={drv.mountPoint}
+                      className={`drive-tile ${selectedDrive === drv.mountPoint ? 'selected' : ''}`}
+                      onClick={() => {
+                        setSelectedDrive(drv.mountPoint);
+                        if (prefs.singleClickToOpen) props.onNavigate(drv.mountPoint);
+                      }}
+                      onDoubleClick={() => props.onNavigate(drv.mountPoint)}
+                      onAuxClick={(e) => e.button === 1 && props.onOpenInNewTab(drv.mountPoint)}
+                      title={`${drv.mountPoint} • ${drv.fileSystem} (${pct}%)`}
+                    >
+                      <DriveFluentIcon size={42} removable={drv.isRemovable} />
+                      <div className="drive-info-col">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <strong style={{ fontSize: 13 }}>{drv.winLabel}</strong>
+                          <span className="mono-meta">{drv.fileSystem}</span>
+                        </div>
+                        <div className="drive-capacity-track">
+                          <div
+                            className={`drive-capacity-fill ${critical ? 'critical' : ''}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="card-meta-sub">
+                          {formatDriveCapacity(drv.availableBytes, drv.totalBytes, prefs.language)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+    );
+  }
+
+  /* -------------------- Special Route 3: GALLERY -------------------- */
+  if (currentLocation === 'explorer://gallery' && !isSearchActive) {
+    return (
+      <main className="main-canvas" onContextMenu={props.onContextMenuBackground}>
+        <div className="workspace-banner">
+          <div>
+            <strong>{t.galleryBanner(galleryImages.length)}</strong>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.thumbnailSize}</span>
+            <input
+              type="range"
+              min={120}
+              max={320}
+              value={galleryZoom}
+              onChange={(e) => setGalleryZoom(Number(e.target.value))}
+            />
+          </div>
+        </div>
+        <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: `repeat(auto-fill, minmax(${galleryZoom}px, 1fr))`,
+              gap: 12,
+              padding: 14,
+            }}
+          >
+            {galleryImages.map((img) => {
+              const selected = selectedPaths.has(img.path);
+              return (
+                <div
+                  key={img.path}
+                  data-entry-path={img.path}
+                  className={`grid-card ${selected ? 'selected' : ''}`}
+                  onClick={(e) => handleEntryClick(e, img)}
+                  onDoubleClick={(e) => handleEntryDoubleClick(e, img)}
+                  onContextMenu={(e) => props.onContextMenuItem(e, img)}
+                >
+                  <img
+                    src={getRawFileUrl(img.path, entryCacheKey(img, props.refreshVersion))}
+                    alt={img.name}
+                    style={{
+                      width: '100%',
+                      height: Math.round(galleryZoom * 0.72),
+                      objectFit: 'cover',
+                      borderRadius: 'var(--radius-sm)',
+                    }}
+                    loading="lazy"
+                  />
+                  <div className="card-title">{displayFileName(img, prefs.showFileExtensions)}</div>
+                  <div className="card-meta-sub">{formatDateTime(img.modifiedMs)}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  /* -------------------- Special Route 4: RECYCLE BIN (TRASH) -------------------- */
+  if (currentLocation === 'explorer://trash' && !isSearchActive) {
+    const selectedTrashIds = entries
+      .filter((e) => selectedPaths.has(e.path) && e.trashId)
+      .map((e) => e.trashId!);
+
+    return (
+      <main className="main-canvas" onContextMenu={props.onContextMenuBackground}>
+        <div className="workspace-banner">
+          <div>
+            <strong>{t.recycleBinBanner(entries.length)}</strong>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={entries.length === 0}
+              onClick={() =>
+                props.onRestoreTrash(
+                  selectedTrashIds.length > 0
+                    ? selectedTrashIds
+                    : entries.map((e) => e.trashId!).filter(Boolean)
+                )
+              }
+            >
+              {selectedTrashIds.length > 0
+                ? t.restoreSelected(selectedTrashIds.length)
+                : t.restoreAll}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={entries.length === 0}
+              onClick={props.onEmptyTrash}
+            >
+              {t.emptyRecycleBin}
+            </button>
+          </div>
+        </div>
+
+        <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
+          {entries.length === 0 ? (
+            <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
+              {t.recycleBinEmpty}
+            </div>
+          ) : (
+            <table className="details-table">
+              <thead className="details-thead">
+                <tr>
+                  <th className="details-th" style={{ width: '30%' }}>{t.colName}</th>
+                  <th className="details-th" style={{ width: '34%' }}>{t.colOriginalLocation}</th>
+                  <th className="details-th" style={{ width: '16%' }}>{t.colDateDeleted}</th>
+                  <th className="details-th" style={{ width: '12%' }}>{t.colType}</th>
+                  <th className="details-th col-size" style={{ width: '8%' }}>{t.colSize}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((entry) => {
+                  const selected = selectedPaths.has(entry.path);
+                  return (
+                    <tr
+                      key={entry.path}
+                      data-entry-path={entry.path}
+                      className={`details-row ${selected ? 'selected' : ''}`}
+                      onClick={(e) => handleEntryClick(e, entry)}
+                      onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                    >
+                      <td>
+                        <div className="cell-name-inner">
+                          <FileEntryIcon entry={entry} size={18} />
+                          <span>{entry.name}</span>
+                        </div>
+                      </td>
+                      <td className="mono-meta">{entry.originalPath || '—'}</td>
+                      <td className="mono-meta">{formatDateTime(entry.deletedAtMs)}</td>
+                      <td>{translateKind(entry.kind, prefs.language)}</td>
+                      <td className="mono-meta" style={{ textAlign: 'right' }}>
+                        {formatBytes(entry.size, entry.isDir)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  /* -------------------- Standard Folder & Search Results (All 8 Views) -------------------- */
+  const groups = groupEntries(entries, groupBy, prefs.language, (k) =>
+    translateKind(k, prefs.language)
+  );
+
+  const renderEntryLabel = (entry: FileEntry) => {
+    if (renamingPath === entry.path) {
+      return (
+        <InlineRenameBox
+          entry={entry}
+          onCommit={(newName) => props.onCommitRename(entry.path, newName)}
+          onCancel={props.onCancelRename}
+        />
+      );
+    }
+    return <span>{displayFileName(entry, prefs.showFileExtensions)}</span>;
+  };
+
+  const renderItemsForView = (items: FileEntry[]) => {
+    if (viewMode === 'details') {
+      return (
+        <table className="details-table">
+          <thead className="details-thead">
+            <tr>
+              <th
+                className="details-th"
+                style={{ width: colWidths.name }}
+                onClick={() => props.onSetSort('name')}
+              >
+                {t.colName} {sortField === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'name')} />
+              </th>
+              <th
+                className="details-th"
+                style={{ width: colWidths.modified }}
+                onClick={() => props.onSetSort('modified')}
+              >
+                {t.colDateModified} {sortField === 'modified' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'modified')} />
+              </th>
+              <th
+                className="details-th"
+                style={{ width: colWidths.type }}
+                onClick={() => props.onSetSort('type')}
+              >
+                {t.colType} {sortField === 'type' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'type')} />
+              </th>
+              <th
+                className="details-th col-size"
+                style={{ width: colWidths.size }}
+                onClick={() => props.onSetSort('size')}
+              >
+                {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'size')} />
+              </th>
+              <th className="details-th" style={{ width: colWidths.permissions }}>
+                {isSearchActive ? t.colLocation : t.colPermissions}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((entry) => {
+              const selected = selectedPaths.has(entry.path);
+              const cut = isCutItem(entry.path);
+              const dropTarget = dropHoverPath === entry.path;
+              return (
+                <tr
+                  key={entry.path}
+                  data-entry-path={entry.path}
+                  className={`details-row ${selected ? 'selected' : ''} ${cut ? 'cut-dimmed' : ''} ${
+                    dropTarget ? 'drop-target' : ''
+                  }`}
+                  onClick={(e) => handleEntryClick(e, entry)}
+                  onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1 && entry.isDir && !entry.isAppBundle) {
+                      e.preventDefault();
+                      props.onOpenInNewTab(entry.path);
+                    }
+                  }}
+                  onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                  {...bindDragSource(entry)}
+                  {...bindFolderDropTarget(entry)}
+                >
+                  <td>
+                    <div className="cell-name-inner">
+                      {prefs.showCheckboxes && (
+                        <input
+                          type="checkbox"
+                          className="item-checkbox"
+                          checked={selected}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => props.onSelectItem(entry.path, true, false)}
+                        />
+                      )}
+                      <FileEntryIcon entry={entry} size={18} />
+                      {renderEntryLabel(entry)}
+                    </div>
+                  </td>
+                  <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
+                  <td style={{ color: 'var(--text-secondary)' }}>
+                    {translateKind(entry.kind, prefs.language)}
+                  </td>
+                  <td className="mono-meta" style={{ textAlign: 'right' }}>
+                    {formatBytes(entry.size, entry.isDir)}
+                  </td>
+                  <td className="mono-meta">
+                    {isSearchActive ? entry.parentPath : `${entry.permissions} (${entry.modeOctal})`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      );
+    }
+
+    if (viewMode === 'content') {
+      return (
+        <div className="content-view-list">
+          {items.map((entry) => {
+            const selected = selectedPaths.has(entry.path);
+            return (
+              <div
+                key={entry.path}
+                data-entry-path={entry.path}
+                className={`content-row ${selected ? 'selected' : ''} ${
+                  isCutItem(entry.path) ? 'cut-dimmed' : ''
+                }`}
+                onClick={(e) => handleEntryClick(e, entry)}
+                onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+                onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                {...bindDragSource(entry)}
+                {...bindFolderDropTarget(entry)}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
+                  {prefs.showCheckboxes && (
+                    <input
+                      type="checkbox"
+                      className="item-checkbox"
+                      checked={selected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => props.onSelectItem(entry.path, true, false)}
+                    />
+                  )}
+                  <FileEntryIcon entry={entry} size={32} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 500 }}>{renderEntryLabel(entry)}</div>
+                    <div className="card-meta-sub">
+                      {translateKind(entry.kind, prefs.language)} • {entry.parentPath}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <div className="mono-meta">
+                    {t.colDateModified}: {formatDateTime(entry.modifiedMs)}
+                  </div>
+                  <div className="mono-meta">
+                    {entry.isDir ? entry.permissions : `${t.colSize}: ${formatBytes(entry.size)}`}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (viewMode === 'list') {
+      return (
+        <div className="list-columns-flow">
+          {items.map((entry) => {
+            const selected = selectedPaths.has(entry.path);
+            return (
+              <div
+                key={entry.path}
+                data-entry-path={entry.path}
+                className={`grid-card horizontal ${selected ? 'selected' : ''} ${
+                  isCutItem(entry.path) ? 'cut-dimmed' : ''
+                }`}
+                style={{ width: 230, height: 28, padding: '2px 8px' }}
+                onClick={(e) => handleEntryClick(e, entry)}
+                onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+                onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                {...bindDragSource(entry)}
+                {...bindFolderDropTarget(entry)}
+              >
+                <FileEntryIcon entry={entry} size={17} />
+                <div className="nav-label">{renderEntryLabel(entry)}</div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    const horizontal = viewMode === 'small-icons' || viewMode === 'tiles';
+    const iconSz =
+      viewMode === 'extra-large-icons'
+        ? 84
+        : viewMode === 'large-icons'
+        ? 56
+        : viewMode === 'medium-icons'
+        ? 40
+        : viewMode === 'tiles'
+        ? 42
+        : 18;
+    const showImageThumb =
+      viewMode === 'extra-large-icons' || viewMode === 'large-icons';
+
+    return (
+      <div className={`icons-grid ${viewMode}`}>
+        {items.map((entry) => {
+          const selected = selectedPaths.has(entry.path);
+          const isImg = showImageThumb && entrySupportsThumb(entry);
+          return (
+            <div
+              key={entry.path}
+              data-entry-path={entry.path}
+              className={`grid-card ${horizontal ? 'horizontal' : ''} ${selected ? 'selected' : ''} ${
+                isCutItem(entry.path) ? 'cut-dimmed' : ''
+              } ${dropHoverPath === entry.path ? 'drop-target' : ''}`}
+              onClick={(e) => handleEntryClick(e, entry)}
+              onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+              onAuxClick={(e) => {
+                if (e.button === 1 && entry.isDir && !entry.isAppBundle) {
+                  e.preventDefault();
+                  props.onOpenInNewTab(entry.path);
+                }
+              }}
+              onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+              {...bindDragSource(entry)}
+              {...bindFolderDropTarget(entry)}
+            >
+              {prefs.showCheckboxes && (
+                <input
+                  type="checkbox"
+                  className="item-checkbox"
+                  style={horizontal ? undefined : { position: 'absolute', top: 6, left: 6 }}
+                  checked={selected}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={() => props.onSelectItem(entry.path, true, false)}
+                />
+              )}
+
+              {isImg ? (
+                <img
+                  src={getRawFileUrl(entry.path, entryCacheKey(entry, props.refreshVersion))}
+                  alt={entry.name}
+                  className="card-thumb-img"
+                  loading="lazy"
+                />
+              ) : (
+                <FileEntryIcon entry={entry} size={iconSz} />
+              )}
+
+              {viewMode === 'tiles' ? (
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="nav-label" style={{ fontWeight: 500 }}>
+                    {renderEntryLabel(entry)}
+                  </div>
+                  <div className="card-meta-sub">{translateKind(entry.kind, prefs.language)}</div>
+                  {!entry.isDir && <div className="card-meta-sub">{formatBytes(entry.size)}</div>}
+                </div>
+              ) : (
+                <div className={horizontal ? 'nav-label' : 'card-title'}>
+                  {renderEntryLabel(entry)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <main
+      className={`main-canvas ${prefs.compactView ? 'explorer-compact' : ''}`}
+      onContextMenu={props.onContextMenuBackground}
+    >
+      {isSearchActive && (
+        <div className="workspace-banner">
+          <span>{t.searchResultsFor(searchQuery, entries.length)}</span>
+        </div>
+      )}
+
+      <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
+        {entries.length === 0 ? (
+          <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
+            {isSearchActive ? t.noSearchMatches : t.folderIsEmpty}
+          </div>
+        ) : groupBy === 'none' ? (
+          renderItemsForView(entries)
+        ) : (
+          groups.map((grp) => {
+            const collapsed = Boolean(collapsedGroups[grp.key]);
+            return (
+              <section key={grp.key} className="group-section">
+                <div className="group-header" onClick={() => toggleGroup(grp.key)}>
+                  <span>{collapsed ? '▸' : '▾'}</span>
+                  <span>{grp.label}</span>
+                  <span className="group-count">({grp.items.length})</span>
+                  <div className="group-header-line" />
+                </div>
+                {!collapsed && renderItemsForView(grp.items)}
+              </section>
+            );
+          })
+        )}
+      </div>
+
+      {marquee && (
+        <div
+          className="marquee-rect"
+          style={{
+            left: marquee.x1,
+            top: marquee.y1,
+            width: marquee.x2 - marquee.x1,
+            height: marquee.y2 - marquee.y1,
+          }}
+        />
+      )}
+    </main>
+  );
+};
+
+function entrySupportsThumb(entry: FileEntry): boolean {
+  return (
+    entry.category === 'image' &&
+    ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif'].includes(entry.extension.toLowerCase())
+  );
+}
