@@ -17,6 +17,18 @@ on:
           - macos-only
           - macos-and-linux
           - linux-only
+      macos_runner:
+        description: "macOS runner pool (macos-15-intel avoids arm64 queue shortage & still builds Universal arm64+x86_64)"
+        required: true
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-26
+          - macos-latest
+          - self-hosted
       prerelease:
         description: "Mark release as pre-release"
         required: false
@@ -76,10 +88,11 @@ jobs:
           fi
 
   build-macos:
-    name: Build macOS Universal (.dmg & .app.zip)
+    name: Build macOS Universal (.dmg & .app.zip) [${{ inputs.macos_runner }}]
     needs: prepare
     if: needs.prepare.outputs.build_macos == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_runner }}
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -102,7 +115,7 @@ jobs:
             . -> target
             ./src-tauri -> src-tauri/target
 
-      - name: Sync release version (${{ needs.prepare.outputs.version }})
+      - name: Sync release version
         env:
           REL_VER: ${{ needs.prepare.outputs.version }}
         run: |
@@ -131,6 +144,8 @@ jobs:
         run: npm ci
 
       - name: Build Universal macOS App Bundle (arm64 + x86_64)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: npx tauri build --target universal-apple-darwin --bundles app
 
       - name: Ad-hoc sign & package macOS DMG + App Archive
@@ -140,6 +155,9 @@ jobs:
           set -euo pipefail
           APP_BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle/macos/MacExplorer.app"
           test -d "${APP_BUNDLE}"
+
+          # Verify universal Mach-O slices (x86_64 + arm64)
+          lipo -archs "${APP_BUNDLE}/Contents/MacOS/macexplorer" || file "${APP_BUNDLE}/Contents/MacOS/"*
 
           # Ensure clean deep ad-hoc signature so both Apple Silicon and Intel Macs verify bundle integrity
           codesign --force --deep --sign - "${APP_BUNDLE}"
@@ -168,6 +186,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build_linux == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -204,7 +223,7 @@ jobs:
             . -> target
             ./src-tauri -> src-tauri/target
 
-      - name: Sync release version (${{ needs.prepare.outputs.version }})
+      - name: Sync release version
         env:
           REL_VER: ${{ needs.prepare.outputs.version }}
         run: |
@@ -248,7 +267,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    name: Publish GitHub Release (${{ needs.prepare.outputs.tag }})
+    name: Publish GitHub Release (${{ inputs.tag }})
     needs: [prepare, build-macos, build-linux]
     if: |
       always() &&

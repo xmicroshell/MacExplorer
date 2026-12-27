@@ -7,18 +7,49 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      include_macos:
+        description: "Also run macOS verification job (uses macos-15-intel pool)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Rust Core Tests & Frontend Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+  verify-linux:
+    name: Rust Core Tests & Frontend Build (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo workspace
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --manifest-path Cargo.toml
+
+      - name: Install frontend dependencies & build UI bundle
+        run: |
+          npm ci
+          npm run build
+
+  verify-macos:
+    name: Rust Core Tests & Frontend Build (macos-15-intel)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_macos == true
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

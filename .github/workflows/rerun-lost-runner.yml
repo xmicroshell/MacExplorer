@@ -1,0 +1,59 @@
+name: Auto-Retry Lost Hosted Runner
+
+on:
+  workflow_run:
+    workflows:
+      - "Release MacExplorer"
+    types:
+      - completed
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: auto-retry-release-${{ github.event.workflow_run.id }}
+
+jobs:
+  rerun-if-runner-not-acquired:
+    name: Auto-retry if hosted macOS runner timed out in queue
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect failed/cancelled jobs & rerun if caused by hosted runner shortage
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          echo "Checking Release workflow run ${RUN_ID} (attempt ${ATTEMPT})..."
+
+          JOBS=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+
+          if [[ -z "${JOBS}" ]]; then
+            echo "No failed or cancelled jobs found. Skipping rerun."
+            exit 0
+          fi
+
+          for JOB_ID in ${JOBS}; do
+            LOST_MSG=$(gh api --paginate "repos/${REPO}/check-runs/${JOB_ID}/annotations?per_page=100" \
+              --jq '.[].message | select(test("not acquired by Runner|lost communication with the server|capacity constraints"))' || true)
+            if [[ -z "${LOST_MSG}" ]]; then
+              echo "Job ${JOB_ID} stopped due to a real failure or manual cancellation (not a hosted runner timeout). Will not auto-rerun."
+              exit 0
+            fi
+            echo "Job ${JOB_ID} hit GitHub hosted runner capacity shortage:"
+            echo "${LOST_MSG}"
+          done
+
+          echo "Waiting 15s before re-queuing failed jobs (attempt $((ATTEMPT + 1)) of 4)..."
+          sleep 15
+          gh api -X POST "repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs" \
+            || gh api -X POST "repos/${REPO}/actions/runs/${RUN_ID}/rerun"
+          echo "Successfully re-queued Release workflow run ${RUN_ID}."
