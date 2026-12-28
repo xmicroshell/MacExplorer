@@ -233,8 +233,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
+    const isTableGutter = Boolean(target.closest('.details-td-gutter'));
     if (
-      target.closest('[data-entry-path]') ||
+      (!isTableGutter && target.closest('[data-entry-path]')) ||
       target.closest('.known-folder-card') ||
       target.closest('.drive-tile') ||
       target.closest('.group-header') ||
@@ -256,6 +257,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     const startX = e.clientX;
     const startY = e.clientY;
     let active = false;
+    const TABLE_GUTTER_PX = 20;
 
     const onMove = (ev: MouseEvent) => {
       if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) {
@@ -276,9 +278,12 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
       const hit = new Set<string>();
       nodes.forEach((node) => {
         const r = node.getBoundingClientRect();
+        const isTr = node.tagName === 'TR';
+        const rowLeft = isTr ? r.left + TABLE_GUTTER_PX : r.left;
+        const rowRight = isTr ? r.right - TABLE_GUTTER_PX : r.right;
         const intersects = !(
-          r.right < rect.x1 ||
-          r.left > rect.x2 ||
+          rowRight < rect.x1 ||
+          rowLeft > rect.x2 ||
           r.bottom < rect.y1 ||
           r.top > rect.y2
         );
@@ -315,6 +320,37 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
       document.body
     );
   };
+
+  const renderTableGutterCell = () => (
+    <td
+      className="details-td-gutter"
+      aria-hidden="true"
+      data-drop-folder-path={
+        !currentLocation.startsWith('explorer://') ? currentLocation : undefined
+      }
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          props.onSetSelectedPaths(new Set());
+        }
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+      }}
+      onAuxClick={(e) => {
+        e.stopPropagation();
+      }}
+      onDragOver={(e) => {
+        e.stopPropagation();
+        setDropHoverPath(null);
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        props.onContextMenuBackground(e);
+      }}
+    />
+  );
 
   const isCutItem = (path: string) => Boolean(clipboard?.isCut && clipboard.paths.includes(path));
 
@@ -354,7 +390,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
         onMouseDown: (e: React.MouseEvent) => {
           if (e.button !== 0) return;
           const target = e.target as HTMLElement | null;
-          if (target?.closest('input, button, .col-resizer')) return;
+          if (target?.closest('input, button, .col-resizer, .details-td-gutter')) return;
 
           const startX = e.clientX;
           const startY = e.clientY;
@@ -499,12 +535,24 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
             </div>
             {!recCollapsed && (
               <table className="details-table">
+                <colgroup>
+                  <col style={{ width: 20 }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.40)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.34)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.16)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.10)' }} />
+                  <col style={{ width: 20 }} />
+                </colgroup>
                 <thead className="details-thead">
                   <tr>
-                    <th className="details-th" style={{ width: '40%' }}>{t.colName}</th>
-                    <th className="details-th" style={{ width: '34%' }}>{t.colLocation}</th>
-                    <th className="details-th" style={{ width: '16%' }}>{t.colDateModified}</th>
-                    <th className="details-th col-size" style={{ width: '10%' }}>{t.colSize}</th>
+                    <th colSpan={2} className="details-th details-th-first">
+                      {t.colName}
+                    </th>
+                    <th className="details-th">{t.colLocation}</th>
+                    <th className="details-th">{t.colDateModified}</th>
+                    <th colSpan={2} className="details-th col-size details-th-last">
+                      {t.colSize}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -520,7 +568,8 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                         onContextMenu={(e) => props.onContextMenuItem(e, entry)}
                         {...bindDragSource(entry)}
                       >
-                        <td>
+                        {renderTableGutterCell()}
+                        <td className="details-td-first">
                           <div className="cell-name-inner">
                             <FileEntryIcon entry={entry} size={18} />
                             <span>{displayFileName(entry, prefs.showFileExtensions)}</span>
@@ -528,9 +577,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                         </td>
                         <td className="mono-meta">{entry.parentPath}</td>
                         <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
-                        <td className="mono-meta" style={{ textAlign: 'right' }}>
+                        <td className="mono-meta details-td-last" style={{ textAlign: 'right' }}>
                           {formatBytes(entry.size, entry.isDir)}
                         </td>
+                        {renderTableGutterCell()}
                       </tr>
                     );
                   })}
@@ -789,13 +839,26 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
           ) : (
             <div className="details-table-wrap">
               <table className="details-table">
+                <colgroup>
+                  <col style={{ width: 20 }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.30)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.34)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.16)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.12)' }} />
+                  <col style={{ width: 'calc((100% - 40px) * 0.08)' }} />
+                  <col style={{ width: 20 }} />
+                </colgroup>
                 <thead className="details-thead">
                   <tr>
-                    <th className="details-th" style={{ width: '30%' }}>{t.colName}</th>
-                    <th className="details-th" style={{ width: '34%' }}>{t.colOriginalLocation}</th>
-                    <th className="details-th" style={{ width: '16%' }}>{t.colDateDeleted}</th>
-                    <th className="details-th" style={{ width: '12%' }}>{t.colType}</th>
-                    <th className="details-th col-size" style={{ width: '8%' }}>{t.colSize}</th>
+                    <th colSpan={2} className="details-th details-th-first">
+                      {t.colName}
+                    </th>
+                    <th className="details-th">{t.colOriginalLocation}</th>
+                    <th className="details-th">{t.colDateDeleted}</th>
+                    <th className="details-th">{t.colType}</th>
+                    <th colSpan={2} className="details-th col-size details-th-last">
+                      {t.colSize}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -809,7 +872,8 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                         onClick={(e) => handleEntryClick(e, entry)}
                         onContextMenu={(e) => props.onContextMenuItem(e, entry)}
                       >
-                        <td>
+                        {renderTableGutterCell()}
+                        <td className="details-td-first">
                           <div className="cell-name-inner">
                             <FileEntryIcon entry={entry} size={18} />
                             <span>{entry.name}</span>
@@ -818,9 +882,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                         <td className="mono-meta">{entry.originalPath || '—'}</td>
                         <td className="mono-meta">{formatDateTime(entry.deletedAtMs)}</td>
                         <td>{translateKind(entry.kind, prefs.language)}</td>
-                        <td className="mono-meta" style={{ textAlign: 'right' }}>
+                        <td className="mono-meta details-td-last" style={{ textAlign: 'right' }}>
                           {formatBytes(entry.size, entry.isDir)}
                         </td>
+                        {renderTableGutterCell()}
                       </tr>
                     );
                   })}
@@ -855,14 +920,31 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
 
   const renderItemsForView = (items: FileEntry[]) => {
     if (viewMode === 'details') {
+      const totalColW =
+        colWidths.name +
+        colWidths.modified +
+        colWidths.type +
+        colWidths.size +
+        colWidths.permissions;
+      const colExpr = (w: number) => `calc((100% - 40px) * ${(w / totalColW).toFixed(6)})`;
+
       return (
         <div className="details-table-wrap">
           <table className="details-table">
+            <colgroup>
+              <col style={{ width: 20 }} />
+              <col style={{ width: colExpr(colWidths.name) }} />
+              <col style={{ width: colExpr(colWidths.modified) }} />
+              <col style={{ width: colExpr(colWidths.type) }} />
+              <col style={{ width: colExpr(colWidths.size) }} />
+              <col style={{ width: colExpr(colWidths.permissions) }} />
+              <col style={{ width: 20 }} />
+            </colgroup>
             <thead className="details-thead">
               <tr>
                 <th
-                  className="details-th"
-                  style={{ width: colWidths.name }}
+                  colSpan={2}
+                  className="details-th details-th-first"
                   onClick={() => props.onSetSort('name')}
                 >
                   {t.colName} {sortField === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
@@ -870,7 +952,6 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 </th>
                 <th
                   className="details-th"
-                  style={{ width: colWidths.modified }}
                   onClick={() => props.onSetSort('modified')}
                 >
                   {t.colDateModified} {sortField === 'modified' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
@@ -878,7 +959,6 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 </th>
                 <th
                   className="details-th"
-                  style={{ width: colWidths.type }}
                   onClick={() => props.onSetSort('type')}
                 >
                   {t.colType} {sortField === 'type' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
@@ -886,13 +966,12 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 </th>
                 <th
                   className="details-th col-size"
-                  style={{ width: colWidths.size }}
                   onClick={() => props.onSetSort('size')}
                 >
                   {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
                   <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'size')} />
                 </th>
-                <th className="details-th" style={{ width: colWidths.permissions }}>
+                <th colSpan={2} className="details-th details-th-last">
                   {isSearchActive ? t.colLocation : t.colPermissions}
                 </th>
               </tr>
@@ -921,7 +1000,8 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                     {...bindDragSource(entry)}
                     {...bindFolderDropTarget(entry)}
                   >
-                    <td>
+                    {renderTableGutterCell()}
+                    <td className="details-td-first">
                       <div className="cell-name-inner">
                         {prefs.showCheckboxes && (
                           <input
@@ -943,9 +1023,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                     <td className="mono-meta" style={{ textAlign: 'right' }}>
                       {formatBytes(entry.size, entry.isDir)}
                     </td>
-                    <td className="mono-meta">
+                    <td className="mono-meta details-td-last">
                       {isSearchActive ? entry.parentPath : `${entry.permissions} (${entry.modeOctal})`}
                     </td>
+                    {renderTableGutterCell()}
                   </tr>
                 );
               })}
