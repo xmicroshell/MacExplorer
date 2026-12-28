@@ -765,6 +765,59 @@ body,
   opacity: 0.75;
 }
 
+.nav-drag-grip {
+  width: 10px;
+  font-size: 10px;
+  letter-spacing: -2px;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+  text-align: center;
+}
+.nav-item.qa-row:hover .nav-drag-grip {
+  opacity: 0.65;
+}
+.nav-item.qa-dragging {
+  opacity: 0.42;
+  background: var(--bg-btn-hover);
+}
+.nav-item.qa-drop-before::after,
+.nav-item.qa-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 8px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 120, 212, 0.18);
+  pointer-events: none;
+  z-index: 5;
+}
+.nav-item.qa-drop-before::after {
+  top: -1px;
+}
+.nav-item.qa-drop-after::after {
+  bottom: -1px;
+}
+
+@keyframes revealedPulse {
+  0% {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.details-row.revealed-flash,
+.grid-card.revealed-flash,
+.content-row.revealed-flash {
+  animation: revealedPulse 1.6s ease-out;
+}
+
 /* Center Workspace Canvas */
 .main-canvas {
   flex: 1;

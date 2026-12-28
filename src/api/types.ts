@@ -339,3 +339,13 @@ export type UndoOperation =
       items: CopyUndoItem[];
       redoItems?: CopyRedoItem[];
     };
+
+export interface DefaultFileViewerStatus {
+  isMacExplorer: boolean;
+  currentViewer: string;
+}
+
+export interface RevealBatch {
+  paths: string[];
+  selectInParent: boolean;
+}

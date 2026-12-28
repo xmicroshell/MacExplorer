@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { explorerApi, isTauriRuntime } from './api/bridge';
 import type {
   BreadcrumbSegment,
@@ -12,6 +13,7 @@ import type {
   FileEntry,
   GroupByField,
   KnownFolder,
+  RevealBatch,
   SkinId,
   SortDirection,
   SortField,
@@ -193,10 +195,16 @@ export const App: React.FC = () => {
   const [addressEditTrigger, setAddressEditTrigger] = useState(0);
   const [searchFocusTrigger, setSearchFocusTrigger] = useState(0);
   const [viewRefreshVersion, setViewRefreshVersion] = useState(0);
+  const [revealedFocus, setRevealedFocus] = useState<{ path: string; seq: number } | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const undoBusyRef = useRef(false);
   const viewLoadSeqRef = useRef(0);
+  const revealSeqRef = useRef(0);
+  const pendingRevealRef = useRef<{
+    dirPath: string;
+    selectPaths: string[];
+  } | null>(null);
 
   const isAnyModalOpen = Boolean(
     settingsOpen || propertiesPath || pendingConflict || extractZipTarget || confirmDialog
@@ -478,7 +486,15 @@ export const App: React.FC = () => {
           return pruneSelectionToEntries(trashed);
         } else {
           try {
-            const listing = await explorerApi.listDirectory(loc, prefs.showHiddenFiles);
+            const pendingForHidden = pendingRevealRef.current;
+            const forceIncludeHidden = Boolean(
+              pendingForHidden &&
+                pendingForHidden.selectPaths.some((p) => (p.split('/').pop() || '').startsWith('.'))
+            );
+            const listing = await explorerApi.listDirectory(
+              loc,
+              prefs.showHiddenFiles || forceIncludeHidden
+            );
             if (isStale()) return null;
             setRawEntries(listing.entries);
             setBreadcrumbs(listing.breadcrumbs);
@@ -498,6 +514,26 @@ export const App: React.FC = () => {
                   : tabItem
               )
             );
+
+            const pending = pendingRevealRef.current;
+            const normLoc = loc.length > 1 ? loc.replace(/\/+$/, '') : loc;
+            const normListPath =
+              listing.path.length > 1 ? listing.path.replace(/\/+$/, '') : listing.path;
+            if (
+              pending &&
+              (pending.dirPath === normListPath || pending.dirPath === normLoc)
+            ) {
+              pendingRevealRef.current = null;
+              const available = new Set(listing.entries.map((e) => e.path));
+              const matched = pending.selectPaths.filter((p) => available.has(p));
+              if (matched.length > 0) {
+                const matchedSet = new Set(matched);
+                setSelectedPaths(matchedSet);
+                setLastAnchorPath(matched[0]);
+                setRevealedFocus({ path: matched[0], seq: ++revealSeqRef.current });
+                return matchedSet;
+              }
+            }
             return pruneSelectionToEntries(listing.entries);
           } catch (dirErr) {
             return await recoverToExistingAncestor(loc, dirErr, Boolean(opts?.silentFallback));
@@ -531,6 +567,164 @@ export const App: React.FC = () => {
   useEffect(() => {
     void loadActiveView();
   }, [loadActiveView]);
+
+  const handleExternalRevealBatch = useCallback(
+    async (batch: RevealBatch) => {
+      if (!batch.paths || batch.paths.length === 0) return;
+      setCtxMenu(null);
+      setRenamingPath(null);
+
+      const entries: FileEntry[] = [];
+      for (const rawP of batch.paths) {
+        try {
+          const st = await explorerApi.statEntry(rawP);
+          entries.push(st);
+        } catch {
+          const anc = await explorerApi.findExistingAncestor(rawP).catch(() => '');
+          if (anc) {
+            const ancEntry = await explorerApi.statEntry(anc).catch(() => null);
+            if (ancEntry) entries.push(ancEntry);
+          }
+        }
+      }
+      if (entries.length === 0) return;
+
+      const primary = entries[0];
+      let targetDir: string;
+      let selectPaths: string[] = [];
+
+      const shouldOpenParentAndSelect =
+        !primary.isDir ||
+        primary.isAppBundle ||
+        entries.length > 1 ||
+        batch.selectInParent;
+
+      if (shouldOpenParentAndSelect) {
+        const slashIdx = primary.path.lastIndexOf('/');
+        const parent =
+          slashIdx > 0
+            ? primary.path.slice(0, slashIdx)
+            : slashIdx === 0 && primary.path !== '/'
+            ? '/'
+            : '';
+        if (parent) {
+          targetDir = parent;
+          selectPaths = entries
+            .filter((e) => {
+              const idx = e.path.lastIndexOf('/');
+              const ep =
+                idx > 0 ? e.path.slice(0, idx) : idx === 0 && e.path !== '/' ? '/' : '';
+              return ep === parent;
+            })
+            .map((e) => e.path);
+        } else {
+          targetDir = primary.path;
+        }
+      } else {
+        targetDir = primary.path;
+      }
+
+      const normDir = targetDir.length > 1 ? targetDir.replace(/\/+$/, '') : targetDir;
+      if (selectPaths.length > 0) {
+        pendingRevealRef.current = {
+          dirPath: normDir,
+          selectPaths,
+        };
+      } else {
+        pendingRevealRef.current = null;
+      }
+
+      let reloadSameActiveTab = false;
+      setTabs((prevTabs) => {
+        const curr = prevTabs.find((tb) => tb.id === activeTabIdRef.current) || prevTabs[0];
+        const normCurr =
+          curr.location.length > 1 ? curr.location.replace(/\/+$/, '') : curr.location;
+
+        if (normCurr === normDir && !curr.searchQuery.trim()) {
+          reloadSameActiveTab = true;
+          return prevTabs;
+        }
+
+        const existingTab = prevTabs.find((tb) => {
+          const nl = tb.location.length > 1 ? tb.location.replace(/\/+$/, '') : tb.location;
+          return nl === normDir && !tb.searchQuery.trim();
+        });
+        if (existingTab) {
+          setActiveTabId(existingTab.id);
+          return prevTabs;
+        }
+
+        const isFreshStartTab =
+          curr.history.length <= 1 &&
+          (curr.location === 'explorer://this-pc' || curr.location === 'explorer://home') &&
+          !curr.searchQuery.trim();
+
+        if (isFreshStartTab) {
+          const meta = inferTabMeta(normDir, overview?.knownFolders || []);
+          return prevTabs.map((tb) =>
+            tb.id === curr.id
+              ? {
+                  ...tb,
+                  location: normDir,
+                  title: meta.title,
+                  iconKind: meta.iconKind,
+                  history: [...tb.history, normDir],
+                  historyIndex: tb.history.length,
+                  searchQuery: '',
+                }
+              : tb
+          );
+        }
+
+        const nt = makeTab(normDir, overview?.knownFolders || []);
+        setActiveTabId(nt.id);
+        return [...prevTabs, nt];
+      });
+
+      if (reloadSameActiveTab) {
+        void loadActiveView();
+      }
+    },
+    [loadActiveView, overview?.knownFolders]
+  );
+
+  const revealHandlerRef = useRef(handleExternalRevealBatch);
+  revealHandlerRef.current = handleExternalRevealBatch;
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+
+    void (async () => {
+      try {
+        const unlisten = await listen<RevealBatch>('explorer://reveal-paths', (ev) => {
+          if (!disposed && ev.payload) {
+            void revealHandlerRef.current(ev.payload);
+          }
+        });
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        unlistenFn = unlisten;
+
+        const pendingBatches = await explorerApi.takePendingRevealPaths();
+        if (!disposed && pendingBatches.length > 0) {
+          for (const batch of pendingBatches) {
+            await revealHandlerRef.current(batch);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      if (unlistenFn) unlistenFn();
+    };
+  }, []);
 
   const sortedEntries = useMemo(
     () => sortEntries(rawEntries, sortField, sortDir, prefs.foldersBeforeFiles),
@@ -2313,6 +2507,7 @@ export const App: React.FC = () => {
                 onUnpinFolder={(path) => {
                   savePinned(pinnedFolders.filter((p) => p.path !== path));
                 }}
+                onReorderPinnedFolders={savePinned}
                 onDropPathsToFolder={(paths, targetDir) =>
                   void executeTransfer(paths, targetDir, true, 'ask')
                 }
@@ -2338,6 +2533,7 @@ export const App: React.FC = () => {
             groupBy={groupBy}
             prefs={prefs}
             refreshVersion={viewRefreshVersion}
+            revealedFocus={revealedFocus}
             isSearchActive={Boolean(activeTab.searchQuery.trim())}
             searchQuery={activeTab.searchQuery}
             onSelectItem={handleSelectItem}

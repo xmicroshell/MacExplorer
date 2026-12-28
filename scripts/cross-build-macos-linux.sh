@@ -208,6 +208,20 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
         <string>public.directory</string>
       </array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>All Items (Reveal in File Viewer)</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>None</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.item</string>
+        <string>public.data</string>
+        <string>public.content</string>
+      </array>
+    </dict>
   </array>
 </dict>
 </plist>

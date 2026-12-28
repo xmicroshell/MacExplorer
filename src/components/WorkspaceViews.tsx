@@ -38,6 +38,7 @@ interface WorkspaceViewsProps {
   sortDir: SortDirection;
   groupBy: GroupByField;
   prefs: ExplorerPreferences;
+  revealedFocus?: { path: string; seq: number } | null;
   isSearchActive: boolean;
   searchQuery: string;
   onSelectItem: (path: string, multiToggle: boolean, rangeSelect: boolean) => void;
@@ -53,6 +54,23 @@ interface WorkspaceViewsProps {
   onDropPathsToFolder: (paths: string[], destDir: string) => void;
   onRestoreTrash: (trashIds?: string[]) => void;
   onEmptyTrash: () => void;
+}
+
+const GALLERY_ZOOM_STORAGE_KEY = 'macexplorer_gallery_zoom_v1';
+
+function loadInitialGalleryZoom(): number {
+  try {
+    const raw = localStorage.getItem(GALLERY_ZOOM_STORAGE_KEY);
+    if (raw) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 64 && n <= 320) {
+        return n;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return 140;
 }
 
 const InlineRenameBox: React.FC<{
@@ -139,14 +157,52 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     size: 86,
     permissions: 128,
   });
-  const [galleryZoom, setGalleryZoom] = useState(190);
+  const [galleryZoom, setGalleryZoom] = useState<number>(loadInitialGalleryZoom);
   const [dropHoverPath, setDropHoverPath] = useState<string | null>(null);
   const [selectedDrive, setSelectedDrive] = useState<string | null>(null);
+  const [flashRevealedPath, setFlashRevealedPath] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(
     null
   );
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const updateGalleryZoom = (next: number) => {
+    const clamped = Math.max(64, Math.min(320, next));
+    setGalleryZoom(clamped);
+    try {
+      localStorage.setItem(GALLERY_ZOOM_STORAGE_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (!props.revealedFocus) return;
+    const targetPath = props.revealedFocus.path;
+    setFlashRevealedPath(targetPath);
+
+    const raf = window.requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const nodes = container.querySelectorAll<HTMLElement>('[data-entry-path]');
+      for (const node of Array.from(nodes)) {
+        if (node.getAttribute('data-entry-path') === targetPath) {
+          node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+          break;
+        }
+      }
+    });
+
+    const timer = window.setTimeout(() => {
+      setFlashRevealedPath((curr) => (curr === targetPath ? null : curr));
+    }, 1700);
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [props.revealedFocus]);
 
   const toggleGroup = (k: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [k]: !prev[k] }));
@@ -494,6 +550,13 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
 
   /* -------------------- Special Route 3: GALLERY -------------------- */
   if (currentLocation === 'explorer://gallery' && !isSearchActive) {
+    const isUltraCompact = galleryZoom < 92;
+    const isCompact = galleryZoom < 120;
+    const gridGap = isUltraCompact ? 6 : isCompact ? 8 : 12;
+    const cardPadding = isUltraCompact ? '4px 4px' : isCompact ? '6px 5px' : '8px 6px';
+    const cardGap = isUltraCompact ? 3 : isCompact ? 4 : 6;
+    const thumbHeight = Math.round(galleryZoom * (isUltraCompact ? 0.68 : 0.72));
+
     return (
       <main className="main-canvas" onContextMenu={props.onContextMenuBackground}>
         <div className="workspace-banner">
@@ -504,10 +567,11 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.thumbnailSize}</span>
             <input
               type="range"
-              min={120}
+              min={64}
               max={320}
+              step={4}
               value={galleryZoom}
-              onChange={(e) => setGalleryZoom(Number(e.target.value))}
+              onChange={(e) => updateGalleryZoom(Number(e.target.value))}
             />
           </div>
         </div>
@@ -516,8 +580,8 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
             style={{
               display: 'grid',
               gridTemplateColumns: `repeat(auto-fill, minmax(${galleryZoom}px, 1fr))`,
-              gap: 12,
-              padding: 14,
+              gap: gridGap,
+              padding: isUltraCompact ? 10 : 14,
             }}
           >
             {galleryImages.map((img) => {
@@ -526,24 +590,41 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 <div
                   key={img.path}
                   data-entry-path={img.path}
-                  className={`grid-card ${selected ? 'selected' : ''}`}
+                  className={`grid-card ${selected ? 'selected' : ''} ${
+                    flashRevealedPath === img.path ? 'revealed-flash' : ''
+                  }`}
+                  style={{ padding: cardPadding, gap: cardGap }}
                   onClick={(e) => handleEntryClick(e, img)}
                   onDoubleClick={(e) => handleEntryDoubleClick(e, img)}
                   onContextMenu={(e) => props.onContextMenuItem(e, img)}
+                  title={img.name}
                 >
                   <img
                     src={getRawFileUrl(img.path, entryCacheKey(img, props.refreshVersion))}
                     alt={img.name}
                     style={{
                       width: '100%',
-                      height: Math.round(galleryZoom * 0.72),
+                      height: thumbHeight,
                       objectFit: 'cover',
                       borderRadius: 'var(--radius-sm)',
                     }}
                     loading="lazy"
                   />
-                  <div className="card-title">{displayFileName(img, prefs.showFileExtensions)}</div>
-                  <div className="card-meta-sub">{formatDateTime(img.modifiedMs)}</div>
+                  <div
+                    className="card-title"
+                    style={{
+                      fontSize: isUltraCompact ? 10.5 : isCompact ? 11.5 : 12.5,
+                      WebkitLineClamp: isUltraCompact ? 1 : 2,
+                    }}
+                  >
+                    {displayFileName(img, prefs.showFileExtensions)}
+                  </div>
+                  <div
+                    className="card-meta-sub"
+                    style={{ fontSize: isUltraCompact ? 9.5 : isCompact ? 10.5 : 11.5 }}
+                  >
+                    {formatDateTime(img.modifiedMs)}
+                  </div>
                 </div>
               );
             })}
@@ -715,7 +796,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                   data-entry-path={entry.path}
                   className={`details-row ${selected ? 'selected' : ''} ${cut ? 'cut-dimmed' : ''} ${
                     dropTarget ? 'drop-target' : ''
-                  }`}
+                  } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
                   onClick={(e) => handleEntryClick(e, entry)}
                   onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
                   onAuxClick={(e) => {
@@ -772,7 +853,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 data-entry-path={entry.path}
                 className={`content-row ${selected ? 'selected' : ''} ${
                   isCutItem(entry.path) ? 'cut-dimmed' : ''
-                }`}
+                } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
                 onClick={(e) => handleEntryClick(e, entry)}
                 onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
                 onContextMenu={(e) => props.onContextMenuItem(e, entry)}
@@ -823,7 +904,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 data-entry-path={entry.path}
                 className={`grid-card horizontal ${selected ? 'selected' : ''} ${
                   isCutItem(entry.path) ? 'cut-dimmed' : ''
-                }`}
+                } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
                 style={{ width: 230, height: 28, padding: '2px 8px' }}
                 onClick={(e) => handleEntryClick(e, entry)}
                 onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
@@ -865,7 +946,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               data-entry-path={entry.path}
               className={`grid-card ${horizontal ? 'horizontal' : ''} ${selected ? 'selected' : ''} ${
                 isCutItem(entry.path) ? 'cut-dimmed' : ''
-              } ${dropHoverPath === entry.path ? 'drop-target' : ''}`}
+              } ${dropHoverPath === entry.path ? 'drop-target' : ''} ${
+                flashRevealedPath === entry.path ? 'revealed-flash' : ''
+              }`}
               onClick={(e) => handleEntryClick(e, entry)}
               onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
               onAuxClick={(e) => {

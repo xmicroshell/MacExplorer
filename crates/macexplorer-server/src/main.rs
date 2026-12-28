@@ -440,6 +440,11 @@ fn dispatch_command(cmd: &str, payload: Value) -> Response {
                 Err(e) => err_json(StatusCode::BAD_REQUEST, e),
             }
         }
+        "get_default_file_viewer_status" => match core::get_default_file_viewer_status() {
+            Ok(status) => ok_json(status),
+            Err(e) => err_json(StatusCode::BAD_REQUEST, e),
+        },
+        "take_pending_reveal_paths" => ok_json(Vec::<Value>::new()),
         _ => err_json(StatusCode::NOT_FOUND, format!("Unknown command: {}", cmd)),
     }
 }

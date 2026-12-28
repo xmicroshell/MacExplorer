@@ -985,30 +985,81 @@ pub fn open_with_system(raw_path: &str) -> ExplorerResult<String> {
     }
 }
 
-pub fn reveal_in_finder(raw_path: &str) -> ExplorerResult<String> {
-    let path = resolve_input_path(raw_path);
-    if !path.exists() {
-        return Err(ExplorerError::NotFound(path.to_string_lossy().to_string()));
+pub fn reveal_paths_in_finder(raw_paths: &[String]) -> ExplorerResult<String> {
+    let mut valid_paths = Vec::new();
+    for raw in raw_paths {
+        let p = resolve_input_path(raw);
+        if p.exists() || p.symlink_metadata().is_ok() {
+            valid_paths.push(p);
+        }
     }
+    if valid_paths.is_empty() {
+        let missing = raw_paths.first().cloned().unwrap_or_default();
+        return Err(ExplorerError::NotFound(missing));
+    }
+
     #[cfg(target_os = "macos")]
     {
-        Command::new("/usr/bin/open")
-            .arg("-R")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| ExplorerError::Io(e.to_string()))?;
-        return Ok(format!("Revealed '{}' in macOS Finder", path.display()));
+        let str_args: Vec<String> = valid_paths
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+
+        // Target com.apple.finder directly via AppleEvents so this never loops back into NSFileViewer
+        let script = r#"on run argv
+            set targetItems to {}
+            repeat with p in argv
+                set end of targetItems to (POSIX file (contents of p))
+            end repeat
+            tell application id "com.apple.finder"
+                reveal targetItems
+                activate
+            end tell
+        end run"#;
+
+        let osa_ok = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(script)
+            .arg("--")
+            .args(&str_args)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+        if !osa_ok {
+            Command::new("/usr/bin/open")
+                .args(["-R", "-b", "com.apple.finder"])
+                .args(&valid_paths)
+                .spawn()
+                .map_err(|e| ExplorerError::Io(e.to_string()))?;
+        }
+        return Ok(format!(
+            "Revealed {} item(s) in macOS Finder",
+            valid_paths.len()
+        ));
     }
+
     #[cfg(not(target_os = "macos"))]
     {
-        let target = if path.is_dir() {
-            path.clone()
+        let first = &valid_paths[0];
+        let target = if first.is_dir() {
+            first.clone()
         } else {
-            path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| path.clone())
+            first
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| first.clone())
         };
         let _ = Command::new("xdg-open").arg(&target).spawn();
-        Ok(format!("Revealed '{}' in system file manager", target.display()))
+        Ok(format!(
+            "Revealed '{}' in system file manager",
+            target.display()
+        ))
     }
+}
+
+pub fn reveal_in_finder(raw_path: &str) -> ExplorerResult<String> {
+    reveal_paths_in_finder(&[raw_path.to_string()])
 }
 
 pub fn open_in_terminal(raw_path: &str) -> ExplorerResult<String> {
@@ -1054,18 +1105,65 @@ pub fn open_in_terminal(raw_path: &str) -> ExplorerResult<String> {
     }
 }
 
+pub fn get_default_file_viewer_status() -> ExplorerResult<DefaultFileViewerStatus> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "NSFileViewer"])
+            .output();
+        if let Ok(output) = out {
+            if output.status.success() {
+                let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !val.is_empty() && !val.eq_ignore_ascii_case("com.apple.finder") {
+                    let is_me = val.eq_ignore_ascii_case("com.macexplorer.explorer");
+                    return Ok(DefaultFileViewerStatus {
+                        is_mac_explorer: is_me,
+                        current_viewer: val,
+                    });
+                }
+            }
+        }
+        return Ok(DefaultFileViewerStatus {
+            is_mac_explorer: false,
+            current_viewer: "com.apple.finder".to_string(),
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(DefaultFileViewerStatus {
+            is_mac_explorer: false,
+            current_viewer: "com.apple.finder".to_string(),
+        })
+    }
+}
+
+pub fn is_macexplorer_default_file_viewer() -> bool {
+    get_default_file_viewer_status()
+        .map(|s| s.is_mac_explorer)
+        .unwrap_or(false)
+}
+
 pub fn set_default_file_viewer(enable: bool) -> ExplorerResult<String> {
     #[cfg(target_os = "macos")]
     {
         if enable {
             Command::new("/usr/bin/defaults")
-                .args(["write", "-g", "NSFileViewer", "-string", "com.macexplorer.explorer"])
+                .args([
+                    "write",
+                    "-g",
+                    "NSFileViewer",
+                    "-string",
+                    "com.macexplorer.explorer",
+                ])
                 .status()
                 .map_err(|e| ExplorerError::Io(e.to_string()))?;
             return Ok("NSFileViewer set to com.macexplorer.explorer".to_string());
         } else {
             let _ = Command::new("/usr/bin/defaults")
                 .args(["delete", "-g", "NSFileViewer"])
+                .status();
+            let _ = Command::new("/usr/bin/defaults")
+                .args(["delete", "NSGlobalDomain", "NSFileViewer"])
                 .status();
             return Ok("Restored macOS Finder as default NSFileViewer".to_string());
         }

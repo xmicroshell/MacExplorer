@@ -1,10 +1,15 @@
 use macexplorer_core::{
     self as core, BatchUndoCheck, ConflictStrategy, CopyRedoItem, CopyUndoItem, CreateUndoCheck,
-    DirectoryListing, DriveInfo, ExtractZipResult, FileChecksums, FileEntry, FilePreview,
-    ItemProperties, RedoCopyBatchResult, SearchQuery, SubfolderItem, SystemOverview,
-    TransferResult, TransferredPair, TrashResult, UndoCopyBatchResult, UndoTargetSnapshot,
+    DefaultFileViewerStatus, DirectoryListing, DriveInfo, ExtractZipResult, FileChecksums,
+    FileEntry, FilePreview, ItemProperties, RedoCopyBatchResult, SearchQuery, SubfolderItem,
+    SystemOverview, TransferResult, TransferredPair, TrashResult, UndoCopyBatchResult,
+    UndoTargetSnapshot,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 fn get_system_overview() -> SystemOverview {
@@ -238,6 +243,20 @@ fn open_in_terminal(path: String) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevealBatch {
+    pub paths: Vec<String>,
+    pub select_in_parent: bool,
+}
+
+#[derive(Default)]
+struct RevealState {
+    frontend_ready: Mutex<bool>,
+    pending: Mutex<Vec<RevealBatch>>,
+    last_dispatched: Mutex<Option<(Instant, Vec<String>)>>,
+}
+
 #[tauri::command]
 fn set_default_file_viewer(enable: bool) -> Result<Value, String> {
     core::set_default_file_viewer(enable)
@@ -245,9 +264,270 @@ fn set_default_file_viewer(enable: bool) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn get_default_file_viewer_status() -> Result<DefaultFileViewerStatus, String> {
+    core::get_default_file_viewer_status().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn take_pending_reveal_paths(state: State<'_, RevealState>) -> Vec<RevealBatch> {
+    if let Ok(mut ready) = state.frontend_ready.lock() {
+        *ready = true;
+    }
+    if let Ok(mut queue) = state.pending.lock() {
+        std::mem::take(&mut *queue)
+    } else {
+        Vec::new()
+    }
+}
+
+pub(crate) fn handle_incoming_reveal(
+    app: &AppHandle,
+    raw_paths: Vec<String>,
+    select_in_parent: bool,
+    from_external_apple_event: bool,
+) {
+    let mut cleaned: Vec<String> = Vec::new();
+    for raw in raw_paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let resolved = core::resolve_input_path(trimmed);
+        let p_str = resolved.to_string_lossy().to_string();
+        if !cleaned.contains(&p_str) {
+            cleaned.push(p_str);
+        }
+    }
+    if cleaned.is_empty() {
+        return;
+    }
+
+    if let Some(state) = app.try_state::<RevealState>() {
+        if let Ok(mut last) = state.last_dispatched.lock() {
+            if let Some((ts, prev_paths)) = &*last {
+                if ts.elapsed() < Duration::from_millis(450) && *prev_paths == cleaned {
+                    return;
+                }
+            }
+            *last = Some((Instant::now(), cleaned.clone()));
+        }
+
+        // If the user restored macOS Finder as default viewer, an already-running third-party app
+        // (such as VS Code) may still hold a cached in-memory NSFileViewer value until it restarts.
+        // Forward directly to Finder so "Reveal in Finder" immediately opens Finder without needing a restart.
+        #[cfg(target_os = "macos")]
+        if from_external_apple_event && !core::is_macexplorer_default_file_viewer() {
+            let _ = core::reveal_paths_in_finder(&cleaned);
+            return;
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        let _ = from_external_apple_event;
+
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        #[cfg(target_os = "macos")]
+        macos_ae::activate_app_foreground();
+
+        let batch = RevealBatch {
+            paths: cleaned,
+            select_in_parent,
+        };
+
+        let is_ready = state
+            .frontend_ready
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        if is_ready {
+            let _ = app.emit("explorer://reveal-paths", &batch);
+        } else if let Ok(mut queue) = state.pending.lock() {
+            queue.push(batch);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_ae {
+    use objc2::{
+        define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol},
+        sel, MainThreadMarker, MainThreadOnly,
+    };
+    use objc2_foundation::{NSString, NSURL};
+    use std::sync::OnceLock;
+    use tauri::AppHandle;
+
+    static GLOBAL_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MacExplorerAppleEventHandler"]
+        pub struct AppleEventHandler;
+
+        unsafe impl NSObjectProtocol for AppleEventHandler {}
+
+        impl AppleEventHandler {
+            #[unsafe(method(handleRevealAppleEvent:withReplyEvent:))]
+            fn handle_reveal_event(&self, event: &AnyObject, _reply: &AnyObject) {
+                let mut paths = Vec::new();
+                unsafe {
+                    // keyDirectObject = '----' = 0x2d2d2d2d
+                    let direct: Option<Retained<AnyObject>> =
+                        msg_send![event, paramDescriptorForKeyword: 0x2d2d2d2d_u32];
+                    if let Some(desc) = direct {
+                        extract_descriptor_paths(&desc, &mut paths);
+                    }
+                }
+                if !paths.is_empty() {
+                    if let Some(app) = GLOBAL_APP_HANDLE.get() {
+                        super::handle_incoming_reveal(app, paths, true, true);
+                    }
+                }
+            }
+        }
+    );
+
+    unsafe fn extract_descriptor_paths(desc: &AnyObject, out: &mut Vec<String>) {
+        let count: isize = msg_send![desc, numberOfItems];
+        if count > 0 {
+            for idx in 1..=count {
+                let item: Option<Retained<AnyObject>> = msg_send![desc, descriptorAtIndex: idx];
+                if let Some(sub) = item {
+                    extract_descriptor_paths(&sub, out);
+                }
+            }
+            return;
+        }
+
+        let file_url: Option<Retained<NSURL>> = msg_send![desc, fileURLValue];
+        if let Some(nsurl) = file_url {
+            let ns_path: Option<Retained<NSString>> = msg_send![&*nsurl, path];
+            if let Some(p) = ns_path {
+                let s = p.to_string();
+                if !s.is_empty() {
+                    out.push(s);
+                    return;
+                }
+            }
+        }
+
+        // Fallback coercion to typeFileURL ('furl' = 0x6675726c)
+        let coerced: Option<Retained<AnyObject>> =
+            msg_send![desc, coerceToDescriptorType: 0x6675726c_u32];
+        if let Some(c) = coerced {
+            let c_url: Option<Retained<NSURL>> = msg_send![&*c, fileURLValue];
+            if let Some(nsurl) = c_url {
+                let ns_path: Option<Retained<NSString>> = msg_send![&*nsurl, path];
+                if let Some(p) = ns_path {
+                    let s = p.to_string();
+                    if !s.is_empty() {
+                        out.push(s);
+                        return;
+                    }
+                }
+            }
+        }
+
+        let str_val: Option<Retained<NSString>> = msg_send![desc, stringValue];
+        if let Some(ns_str) = str_val {
+            let raw = ns_str.to_string();
+            if raw.starts_with("file://") {
+                if let Ok(u) = url::Url::parse(&raw) {
+                    if let Ok(pb) = u.to_file_path() {
+                        out.push(pb.to_string_lossy().to_string());
+                        return;
+                    }
+                }
+            } else if raw.starts_with('/') {
+                out.push(raw);
+            }
+        }
+    }
+
+    pub fn register_reveal_apple_events(app_handle: AppHandle) {
+        let _ = GLOBAL_APP_HANDLE.set(app_handle);
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        unsafe {
+            let handler: Retained<AppleEventHandler> = msg_send![AppleEventHandler::alloc(mtm), init];
+            if let Some(mgr_cls) = AnyClass::get(c"NSAppleEventManager") {
+                let mgr: *mut AnyObject = msg_send![mgr_cls, sharedAppleEventManager];
+                if !mgr.is_null() {
+                    // kAEMiscStandards ('misc' = 0x6d697363) / kAEMakeObjectsVisible ('mvis' = 0x6d766973)
+                    let _: () = msg_send![
+                        mgr,
+                        setEventHandler: &*handler,
+                        andSelector: sel!(handleRevealAppleEvent:withReplyEvent:),
+                        forEventClass: 0x6d697363_u32,
+                        andEventID: 0x6d766973_u32
+                    ];
+                    // kAEFinderSuite ('fndr' = 0x666e6472) / kAEMakeObjectsVisible ('mvis' = 0x6d766973)
+                    let _: () = msg_send![
+                        mgr,
+                        setEventHandler: &*handler,
+                        andSelector: sel!(handleRevealAppleEvent:withReplyEvent:),
+                        forEventClass: 0x666e6472_u32,
+                        andEventID: 0x6d766973_u32
+                    ];
+                }
+            }
+            // Keep singleton alive for the entire process lifetime
+            std::mem::forget(handler);
+        }
+    }
+
+    pub fn activate_app_foreground() {
+        unsafe {
+            if let Some(app_cls) = AnyClass::get(c"NSApplication") {
+                let ns_app: *mut AnyObject = msg_send![app_cls, sharedApplication];
+                if !ns_app.is_null() {
+                    let _: () = msg_send![ns_app, activateIgnoringOtherApps: Bool::YES];
+                }
+            }
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .manage(RevealState::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            macos_ae::register_reveal_apple_events(app.handle().clone());
+
+            // Capture any CLI file/folder path arguments passed on launch
+            let mut cli_paths = Vec::new();
+            for arg in std::env::args().skip(1) {
+                if arg.starts_with('-') {
+                    continue;
+                }
+                if arg.starts_with("file://") {
+                    if let Ok(u) = url::Url::parse(&arg) {
+                        if let Ok(pb) = u.to_file_path() {
+                            cli_paths.push(pb.to_string_lossy().to_string());
+                        }
+                    }
+                } else {
+                    let p = core::resolve_input_path(&arg);
+                    if p.exists() || p.symlink_metadata().is_ok() {
+                        cli_paths.push(p.to_string_lossy().to_string());
+                    }
+                }
+            }
+            if !cli_paths.is_empty() {
+                handle_incoming_reveal(app.handle(), cli_paths, false, false);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_system_overview,
             list_drives,
@@ -283,7 +563,28 @@ pub fn run() {
             reveal_in_finder,
             open_in_terminal,
             set_default_file_viewer,
+            get_default_file_viewer_status,
+            take_pending_reveal_paths,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MacExplorer Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building MacExplorer Tauri application");
+
+    app.run(|app_handle, event| {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let tauri::RunEvent::Opened { urls } = event {
+            let mut opened_paths = Vec::new();
+            for u in urls {
+                if u.scheme() == "file" {
+                    if let Ok(pb) = u.to_file_path() {
+                        opened_paths.push(pb.to_string_lossy().to_string());
+                    }
+                }
+            }
+            if !opened_paths.is_empty() {
+                handle_incoming_reveal(app_handle, opened_paths, false, true);
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = (app_handle, event);
+    });
 }

@@ -327,3 +327,10 @@ pub struct SearchQuery {
     pub category_filter: Option<String>,
     pub max_results: Option<usize>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultFileViewerStatus {
+    pub is_mac_explorer: bool,
+    pub current_viewer: String,
+}

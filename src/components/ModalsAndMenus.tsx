@@ -164,6 +164,22 @@ export const UnifiedSettingsModal: React.FC<{
   const t = getStrings(prefs.language);
   const zh = prefs.language === 'zh-CN';
   const [tab, setTab] = useState<'appearance' | 'general' | 'system' | 'shortcuts'>('appearance');
+  const [isMacExplorerViewer, setIsMacExplorerViewer] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    explorerApi
+      .getDefaultFileViewerStatus()
+      .then((st) => {
+        if (!cancelled) setIsMacExplorerViewer(st.isMacExplorer);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
 
   const tabs = zh
     ? [
@@ -450,7 +466,29 @@ export const UnifiedSettingsModal: React.FC<{
           </label>
 
           <div className="menu-sep" />
-          <div style={{ fontWeight: 600 }}>{t.macosIntegrationSection}</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 600 }}>{t.macosIntegrationSection}</div>
+            <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ color: 'var(--text-muted)' }}>{t.nsFileViewerStatusLabel}</span>
+              <span
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontWeight: 600,
+                  fontSize: 11.5,
+                  background: isMacExplorerViewer
+                    ? 'rgba(0, 120, 212, 0.14)'
+                    : 'var(--bg-btn-hover)',
+                  color: isMacExplorerViewer ? 'var(--accent)' : 'var(--text-secondary)',
+                  border: `1px solid ${
+                    isMacExplorerViewer ? 'var(--accent)' : 'var(--border-subtle)'
+                  }`,
+                }}
+              >
+                {isMacExplorerViewer ? t.nsFileViewerActiveBadge : t.nsFileViewerFinderBadge}
+              </span>
+            </div>
+          </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
             {t.nsFileViewerHint}
           </div>
@@ -458,22 +496,40 @@ export const UnifiedSettingsModal: React.FC<{
             <button
               type="button"
               className="btn-secondary"
+              style={{
+                borderColor: isMacExplorerViewer ? 'var(--accent)' : undefined,
+                fontWeight: isMacExplorerViewer ? 600 : 400,
+              }}
               onClick={async () => {
-                const res = await explorerApi.setDefaultFileViewer(true);
-                onNotify(res.message);
+                await explorerApi.setDefaultFileViewer(true);
+                const st = await explorerApi.getDefaultFileViewerStatus().catch(() => ({
+                  isMacExplorer: true,
+                  currentViewer: 'com.macexplorer.explorer',
+                }));
+                setIsMacExplorerViewer(st.isMacExplorer);
+                onNotify(t.nsFileViewerEnabledToast);
               }}
             >
-              {t.setNsFileViewerBtn}
+              {t.setNsFileViewerBtn} {isMacExplorerViewer ? '✓' : ''}
             </button>
             <button
               type="button"
               className="btn-secondary"
+              style={{
+                borderColor: !isMacExplorerViewer ? 'var(--accent)' : undefined,
+                fontWeight: !isMacExplorerViewer ? 600 : 400,
+              }}
               onClick={async () => {
-                const res = await explorerApi.setDefaultFileViewer(false);
-                onNotify(res.message);
+                await explorerApi.setDefaultFileViewer(false);
+                const st = await explorerApi.getDefaultFileViewerStatus().catch(() => ({
+                  isMacExplorer: false,
+                  currentViewer: 'com.apple.finder',
+                }));
+                setIsMacExplorerViewer(st.isMacExplorer);
+                onNotify(t.nsFileViewerRestoredToast);
               }}
             >
-              {t.resetNsFileViewerBtn}
+              {t.resetNsFileViewerBtn} {!isMacExplorerViewer ? '✓' : ''}
             </button>
           </div>
         </>

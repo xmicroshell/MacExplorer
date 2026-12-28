@@ -197,6 +197,12 @@ export interface UIStrings {
   setNsFileViewerBtn: string;
   resetNsFileViewerBtn: string;
   nsFileViewerHint: string;
+  nsFileViewerStatusLabel: string;
+  nsFileViewerActiveBadge: string;
+  nsFileViewerFinderBadge: string;
+  nsFileViewerEnabledToast: string;
+  nsFileViewerRestoredToast: string;
+  dragToReorderHint: string;
 
   shortcutsTitle: string;
   shortcutsIntro: string;
@@ -396,7 +402,14 @@ const ZH_CN: UIStrings = {
   macosIntegrationSection: 'macOS 系统默认文件管理器联动 (NSFileViewer)',
   setNsFileViewerBtn: '设为默认“在文件夹中显示”查看器',
   resetNsFileViewerBtn: '恢复 macOS 原厂 Finder',
-  nsFileViewerHint: '开启后，支持 Cocoa NSFileViewer 协议的第三方应用在点击“显示所在文件夹”时会优先唤起 MacExplorer（无需关闭 SIP，随时可一键恢复）。',
+  nsFileViewerHint:
+    '开启后，VS Code、浏览器等第三方应用点击“在 Finder 中显示”时会直接在 MacExplorer 中打开所在目录并选中目标文件（已运行的应用在开启后建议重启一次以刷新系统缓存；恢复为 Finder 时 MacExplorer 会自动无缝转发给 Finder，无需重启其他应用）。',
+  nsFileViewerStatusLabel: '当前默认查看器：',
+  nsFileViewerActiveBadge: 'MacExplorer（已接管外部文件定位）',
+  nsFileViewerFinderBadge: 'macOS 原厂访达 (Finder)',
+  nsFileViewerEnabledToast: '已设为默认查看器（如 VS Code 已在运行，重启一次 VS Code 即可生效）',
+  nsFileViewerRestoredToast: '已恢复 macOS 原厂 Finder 为默认查看器（无需重启 VS Code，即刻生效）',
+  dragToReorderHint: '按住上下拖动可调整快速访问顺序',
 
   shortcutsTitle: 'macOS 上的 Windows 资源管理器快捷键 (Ctrl 与 ⌘ 双键通用)',
   shortcutsIntro: '同时兼容 Windows 肌肉记忆 (Ctrl) 与 Mac 键盘习惯 (⌘ Command)：',
@@ -598,7 +611,14 @@ const EN_US: UIStrings = {
   macosIntegrationSection: 'macOS Default File Viewer Integration (NSFileViewer)',
   setNsFileViewerBtn: 'Set as Default "Reveal" File Viewer',
   resetNsFileViewerBtn: 'Restore macOS Finder',
-  nsFileViewerHint: 'Routes Cocoa NSFileViewer "Reveal in Finder" requests from supported third-party apps to MacExplorer (no SIP changes needed, 1-click reversible).',
+  nsFileViewerHint:
+    'Routes "Reveal in Finder" requests from apps like VS Code & browsers directly to MacExplorer and highlights the target file (restart already-running apps once after enabling; restoring Finder takes effect immediately via automatic forwarding).',
+  nsFileViewerStatusLabel: 'Current default viewer:',
+  nsFileViewerActiveBadge: 'MacExplorer (Active)',
+  nsFileViewerFinderBadge: 'macOS Finder',
+  nsFileViewerEnabledToast: 'MacExplorer set as default viewer (restart running apps like VS Code once to apply)',
+  nsFileViewerRestoredToast: 'Restored macOS Finder as default viewer (active immediately)',
+  dragToReorderHint: 'Drag up or down to reorder Quick access',
 
   shortcutsTitle: 'Windows Explorer Shortcuts on macOS (Ctrl & ⌘ Dual Support)',
   shortcutsIntro: 'Both Ctrl (Windows muscle memory) and ⌘ Command (Mac layout) work interchangeably:',

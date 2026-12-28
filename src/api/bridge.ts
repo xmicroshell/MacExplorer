@@ -5,6 +5,7 @@ import type {
   CopyRedoItem,
   CopyUndoItem,
   CreateUndoCheck,
+  DefaultFileViewerStatus,
   DirectoryListing,
   DriveInfo,
   ExtractZipResult,
@@ -13,6 +14,7 @@ import type {
   FilePreview,
   ItemProperties,
   RedoCopyBatchResult,
+  RevealBatch,
   SubfolderItem,
   SystemOverview,
   TransferResult,
@@ -153,4 +155,8 @@ export const explorerApi = {
     callBackend<{ message: string }>('open_in_terminal', { path }),
   setDefaultFileViewer: (enable: boolean) =>
     callBackend<{ message: string }>('set_default_file_viewer', { enable }),
+  getDefaultFileViewerStatus: () =>
+    callBackend<DefaultFileViewerStatus>('get_default_file_viewer_status'),
+  takePendingRevealPaths: () =>
+    callBackend<RevealBatch[]>('take_pending_reveal_paths'),
 };
