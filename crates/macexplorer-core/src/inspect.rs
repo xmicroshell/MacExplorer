@@ -1062,7 +1062,203 @@ pub fn reveal_in_finder(raw_path: &str) -> ExplorerResult<String> {
     reveal_paths_in_finder(&[raw_path.to_string()])
 }
 
-pub fn open_in_terminal(raw_path: &str) -> ExplorerResult<String> {
+#[cfg(target_os = "macos")]
+fn macos_app_search_dirs() -> Vec<PathBuf> {
+    let home = home_directory();
+    vec![
+        PathBuf::from("/System/Applications/Utilities"),
+        PathBuf::from("/System/Applications"),
+        PathBuf::from("/Applications/Utilities"),
+        PathBuf::from("/Applications"),
+        home.join("Applications"),
+        home.join("Applications/Home Manager Apps"),
+    ]
+}
+
+#[cfg(target_os = "macos")]
+fn find_macos_app_bundle(bundle_names: &[&str]) -> Option<PathBuf> {
+    let dirs = macos_app_search_dirs();
+    for bundle in bundle_names {
+        for dir in &dirs {
+            let candidate = dir.join(bundle);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn find_executable_in_path(bin_name: &str) -> Option<PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let full = dir.join(bin_name);
+            if full.is_file() {
+                return Some(full);
+            }
+        }
+    }
+    for fallback_dir in ["/usr/bin", "/usr/local/bin", "/bin"] {
+        let full = Path::new(fallback_dir).join(bin_name);
+        if full.is_file() {
+            return Some(full);
+        }
+    }
+    None
+}
+
+pub fn list_terminal_apps() -> Vec<TerminalAppInfo> {
+    #[cfg(target_os = "macos")]
+    {
+        let known_specs: &[(&str, &str, &[&str], bool)] = &[
+            ("terminal", "Terminal", &["Terminal.app"], true),
+            ("iterm2", "iTerm2", &["iTerm.app", "iTerm2.app"], false),
+            ("tabby", "Tabby", &["Tabby.app"], false),
+            ("warp", "Warp", &["Warp.app", "WarpPreview.app"], false),
+            ("ghostty", "Ghostty", &["Ghostty.app"], false),
+            ("wezterm", "WezTerm", &["WezTerm.app"], false),
+            ("alacritty", "Alacritty", &["Alacritty.app"], false),
+            ("kitty", "kitty", &["kitty.app"], false),
+            ("hyper", "Hyper", &["Hyper.app"], false),
+            ("wave", "Wave Terminal", &["Wave.app"], false),
+            ("rio", "Rio", &["Rio.app"], false),
+            ("cmux", "cmux", &["cmux.app"], false),
+        ];
+
+        let mut seen_paths = HashSet::new();
+        let mut installed_list = Vec::new();
+        let mut uninstalled_list = Vec::new();
+
+        for (id, name, bundles, is_default) in known_specs {
+            if let Some(found_path) = find_macos_app_bundle(bundles) {
+                let path_str = found_path.to_string_lossy().to_string();
+                seen_paths.insert(path_str.to_ascii_lowercase());
+                installed_list.push(TerminalAppInfo {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                    app_path: path_str,
+                    installed: true,
+                    is_default: *is_default,
+                });
+            } else if *is_default {
+                installed_list.push(TerminalAppInfo {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                    app_path: "/System/Applications/Utilities/Terminal.app".to_string(),
+                    installed: true,
+                    is_default: true,
+                });
+            } else {
+                uninstalled_list.push(TerminalAppInfo {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                    app_path: format!("/Applications/{}", bundles[0]),
+                    installed: false,
+                    is_default: false,
+                });
+            }
+        }
+
+        // Also dynamically discover any additional installed *Term*.app bundles in /Applications or ~/Applications
+        let home = home_directory();
+        for scan_dir in [PathBuf::from("/Applications"), home.join("Applications")] {
+            if let Ok(rd) = fs::read_dir(&scan_dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
+                        continue;
+                    };
+                    if !ext.eq_ignore_ascii_case("app") {
+                        continue;
+                    }
+                    let path_str = p.to_string_lossy().to_string();
+                    if seen_paths.contains(&path_str.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let stem = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let lower = stem.to_ascii_lowercase();
+                    if (lower.contains("term") || lower.contains("shell"))
+                        && !lower.contains("macexplorer")
+                    {
+                        seen_paths.insert(path_str.to_ascii_lowercase());
+                        installed_list.push(TerminalAppInfo {
+                            id: format!("app:{}", path_str),
+                            name: stem,
+                            app_path: path_str,
+                            installed: true,
+                            is_default: false,
+                        });
+                    }
+                }
+            }
+        }
+
+        installed_list.extend(uninstalled_list);
+        installed_list
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let linux_specs: &[(&str, &str, &[&str])] = &[
+            ("tabby", "Tabby", &["tabby"]),
+            ("ghostty", "Ghostty", &["ghostty"]),
+            ("wezterm", "WezTerm", &["wezterm"]),
+            ("alacritty", "Alacritty", &["alacritty"]),
+            ("kitty", "kitty", &["kitty"]),
+            ("warp", "Warp", &["warp-terminal"]),
+            ("gnome-terminal", "GNOME Terminal", &["gnome-terminal"]),
+            ("konsole", "Konsole", &["konsole"]),
+            ("xfce4-terminal", "XFCE Terminal", &["xfce4-terminal"]),
+            ("xterm", "XTerm", &["xterm"]),
+            ("iterm2", "iTerm2 (macOS)", &["iterm2"]),
+        ];
+
+        let default_path = find_executable_in_path("x-terminal-emulator")
+            .or_else(|| find_executable_in_path("gnome-terminal"))
+            .or_else(|| find_executable_in_path("xterm"))
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "System Default Terminal".to_string());
+
+        let mut installed_list = vec![TerminalAppInfo {
+            id: "terminal".to_string(),
+            name: "Terminal".to_string(),
+            app_path: default_path,
+            installed: true,
+            is_default: true,
+        }];
+        let mut uninstalled_list = Vec::new();
+
+        for (id, name, bins) in linux_specs {
+            let found = bins.iter().find_map(|b| find_executable_in_path(b));
+            if let Some(p) = found {
+                installed_list.push(TerminalAppInfo {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                    app_path: p.to_string_lossy().to_string(),
+                    installed: true,
+                    is_default: false,
+                });
+            } else {
+                uninstalled_list.push(TerminalAppInfo {
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                    app_path: bins[0].to_string(),
+                    installed: false,
+                    is_default: false,
+                });
+            }
+        }
+
+        installed_list.extend(uninstalled_list);
+        installed_list
+    }
+}
+
+pub fn open_in_terminal(raw_path: &str, terminal_app: Option<&str>) -> ExplorerResult<String> {
     let path = resolve_input_path(raw_path);
     let dir = if path.is_dir() {
         path
@@ -1071,23 +1267,217 @@ pub fn open_in_terminal(raw_path: &str) -> ExplorerResult<String> {
             .map(|p| p.to_path_buf())
             .unwrap_or_else(home_directory)
     };
+    let pref = terminal_app.unwrap_or("default").trim();
+
     #[cfg(target_os = "macos")]
     {
-        let app = if Path::new("/Applications/iTerm.app").exists() {
-            "iTerm"
-        } else {
-            "Terminal"
+        let open_default_macos_terminal = |target_dir: &Path| -> ExplorerResult<String> {
+            let app_arg = find_macos_app_bundle(&["Terminal.app"])
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Terminal".to_string());
+            Command::new("/usr/bin/open")
+                .arg("-a")
+                .arg(&app_arg)
+                .arg(target_dir)
+                .spawn()
+                .map_err(|e| ExplorerError::Io(e.to_string()))?;
+            Ok(format!("Opened Terminal at '{}'", target_dir.display()))
         };
-        Command::new("/usr/bin/open")
-            .arg("-a")
-            .arg(app)
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| ExplorerError::Io(e.to_string()))?;
-        return Ok(format!("Opened {} at '{}'", app, dir.display()));
+
+        if pref.is_empty() || pref.eq_ignore_ascii_case("default") || pref.eq_ignore_ascii_case("terminal") {
+            return open_default_macos_terminal(&dir);
+        }
+
+        match pref {
+            "tabby" => {
+                let Some(bundle) = find_macos_app_bundle(&["Tabby.app"]) else {
+                    return open_default_macos_terminal(&dir);
+                };
+                let cli_bin = bundle.join("Contents/MacOS/Tabby");
+                let spawned = if cli_bin.is_file() {
+                    Command::new(&cli_bin).arg("open").arg(&dir).spawn()
+                } else {
+                    Command::new("/usr/bin/open")
+                        .arg("-a")
+                        .arg(&bundle)
+                        .args(["--args", "open"])
+                        .arg(&dir)
+                        .spawn()
+                };
+                spawned.map_err(|e| ExplorerError::Io(e.to_string()))?;
+                return Ok(format!("Opened Tabby at '{}'", dir.display()));
+            }
+            "wezterm" => {
+                let Some(bundle) = find_macos_app_bundle(&["WezTerm.app"]) else {
+                    return open_default_macos_terminal(&dir);
+                };
+                let cli_bin = bundle.join("Contents/MacOS/wezterm");
+                let spawned = if cli_bin.is_file() {
+                    Command::new(&cli_bin)
+                        .args(["start", "--cwd"])
+                        .arg(&dir)
+                        .spawn()
+                } else {
+                    Command::new("/usr/bin/open")
+                        .args(["-n", "-a"])
+                        .arg(&bundle)
+                        .args(["--args", "start", "--cwd"])
+                        .arg(&dir)
+                        .spawn()
+                };
+                spawned.map_err(|e| ExplorerError::Io(e.to_string()))?;
+                return Ok(format!("Opened WezTerm at '{}'", dir.display()));
+            }
+            "alacritty" => {
+                let Some(bundle) = find_macos_app_bundle(&["Alacritty.app"]) else {
+                    return open_default_macos_terminal(&dir);
+                };
+                Command::new("/usr/bin/open")
+                    .args(["-n", "-a"])
+                    .arg(&bundle)
+                    .args(["--args", "--working-directory"])
+                    .arg(&dir)
+                    .spawn()
+                    .map_err(|e| ExplorerError::Io(e.to_string()))?;
+                return Ok(format!("Opened Alacritty at '{}'", dir.display()));
+            }
+            "kitty" => {
+                let Some(bundle) = find_macos_app_bundle(&["kitty.app"]) else {
+                    return open_default_macos_terminal(&dir);
+                };
+                let cli_bin = bundle.join("Contents/MacOS/kitty");
+                let spawned = if cli_bin.is_file() {
+                    Command::new(&cli_bin)
+                        .args(["--single-instance", "--directory"])
+                        .arg(&dir)
+                        .spawn()
+                } else {
+                    Command::new("/usr/bin/open")
+                        .args(["-n", "-a"])
+                        .arg(&bundle)
+                        .args(["--args", "--directory"])
+                        .arg(&dir)
+                        .spawn()
+                };
+                spawned.map_err(|e| ExplorerError::Io(e.to_string()))?;
+                return Ok(format!("Opened kitty at '{}'", dir.display()));
+            }
+            "rio" => {
+                let Some(bundle) = find_macos_app_bundle(&["Rio.app"]) else {
+                    return open_default_macos_terminal(&dir);
+                };
+                Command::new("/usr/bin/open")
+                    .args(["-n", "-a"])
+                    .arg(&bundle)
+                    .args(["--args", "--working-dir"])
+                    .arg(&dir)
+                    .spawn()
+                    .map_err(|e| ExplorerError::Io(e.to_string()))?;
+                return Ok(format!("Opened Rio at '{}'", dir.display()));
+            }
+            "iterm2" | "warp" | "ghostty" | "hyper" | "wave" | "cmux" => {
+                let bundles: &[&str] = match pref {
+                    "iterm2" => &["iTerm.app", "iTerm2.app"],
+                    "warp" => &["Warp.app", "WarpPreview.app"],
+                    "ghostty" => &["Ghostty.app"],
+                    "hyper" => &["Hyper.app"],
+                    "wave" => &["Wave.app"],
+                    "cmux" => &["cmux.app"],
+                    _ => &["Terminal.app"],
+                };
+                let Some(bundle) = find_macos_app_bundle(bundles) else {
+                    return open_default_macos_terminal(&dir);
+                };
+                Command::new("/usr/bin/open")
+                    .arg("-a")
+                    .arg(&bundle)
+                    .arg(&dir)
+                    .spawn()
+                    .map_err(|e| ExplorerError::Io(e.to_string()))?;
+                let label = bundle
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(pref);
+                return Ok(format!("Opened {} at '{}'", label, dir.display()));
+            }
+            other => {
+                let raw_custom = other
+                    .strip_prefix("app:")
+                    .or_else(|| other.strip_prefix("custom:"))
+                    .unwrap_or(other)
+                    .trim();
+                if raw_custom.is_empty() {
+                    return open_default_macos_terminal(&dir);
+                }
+                let resolved_custom = resolve_input_path(raw_custom);
+                if raw_custom.to_ascii_lowercase().ends_with(".app") || resolved_custom.is_dir() {
+                    let target_app = if resolved_custom.exists() {
+                        resolved_custom.to_string_lossy().to_string()
+                    } else {
+                        raw_custom.to_string()
+                    };
+                    Command::new("/usr/bin/open")
+                        .arg("-a")
+                        .arg(&target_app)
+                        .arg(&dir)
+                        .spawn()
+                        .map_err(|e| ExplorerError::Io(e.to_string()))?;
+                    return Ok(format!("Opened {} at '{}'", raw_custom, dir.display()));
+                } else if resolved_custom.is_file() {
+                    Command::new(&resolved_custom)
+                        .current_dir(&dir)
+                        .spawn()
+                        .map_err(|e| ExplorerError::Io(e.to_string()))?;
+                    return Ok(format!("Opened {} at '{}'", raw_custom, dir.display()));
+                } else {
+                    Command::new("/usr/bin/open")
+                        .arg("-a")
+                        .arg(raw_custom)
+                        .arg(&dir)
+                        .spawn()
+                        .map_err(|e| ExplorerError::Io(e.to_string()))?;
+                    return Ok(format!("Opened {} at '{}'", raw_custom, dir.display()));
+                }
+            }
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
+        if !pref.is_empty()
+            && !pref.eq_ignore_ascii_case("default")
+            && !pref.eq_ignore_ascii_case("terminal")
+        {
+            let raw_custom = pref
+                .strip_prefix("app:")
+                .or_else(|| pref.strip_prefix("custom:"))
+                .unwrap_or(pref)
+                .trim();
+            let bin = match raw_custom {
+                "warp" => "warp-terminal",
+                other => other,
+            };
+            let launch_res = match bin {
+                "tabby" => Command::new("tabby").arg("open").arg(&dir).spawn(),
+                "wezterm" => Command::new("wezterm")
+                    .args(["start", "--cwd"])
+                    .arg(&dir)
+                    .spawn(),
+                "alacritty" => Command::new("alacritty")
+                    .arg("--working-directory")
+                    .arg(&dir)
+                    .spawn(),
+                "kitty" => Command::new("kitty").arg("--directory").arg(&dir).spawn(),
+                "gnome-terminal" => Command::new("gnome-terminal")
+                    .arg(format!("--working-directory={}", dir.display()))
+                    .spawn(),
+                "konsole" => Command::new("konsole").arg("--workdir").arg(&dir).spawn(),
+                custom_bin => Command::new(custom_bin).current_dir(&dir).spawn(),
+            };
+            if launch_res.is_ok() {
+                return Ok(format!("Opened {} at '{}'", bin, dir.display()));
+            }
+        }
+
         for bin in [
             "x-terminal-emulator",
             "gnome-terminal",
@@ -1096,6 +1486,7 @@ pub fn open_in_terminal(raw_path: &str) -> ExplorerResult<String> {
             "kitty",
             "alacritty",
             "wezterm",
+            "tabby",
         ] {
             if Command::new(bin).current_dir(&dir).spawn().is_ok() {
                 return Ok(format!("Opened {} at '{}'", bin, dir.display()));

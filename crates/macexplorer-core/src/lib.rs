@@ -891,4 +891,16 @@ mod tests {
 
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn test_list_terminal_apps_default_entry_first() {
+        let terms = list_terminal_apps();
+        assert!(!terms.is_empty());
+        assert_eq!(terms[0].id, "terminal");
+        assert!(terms[0].is_default);
+        assert!(terms[0].installed);
+        assert!(terms.iter().any(|t| t.id == "tabby"));
+        assert!(terms.iter().any(|t| t.id == "iterm2"));
+    }
 }
+

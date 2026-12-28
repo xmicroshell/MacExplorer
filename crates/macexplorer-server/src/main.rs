@@ -426,9 +426,14 @@ fn dispatch_command(cmd: &str, payload: Value) -> Response {
                 Err(e) => err_json(StatusCode::BAD_REQUEST, e),
             }
         }
+        "list_terminal_apps" => ok_json(core::list_terminal_apps()),
         "open_in_terminal" => {
-            let args: PathArgs = serde_json::from_value(payload).unwrap_or_default();
-            match core::open_in_terminal(&args.path.unwrap_or_default()) {
+            let path = payload
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let terminal_app = payload.get("terminalApp").and_then(|v| v.as_str());
+            match core::open_in_terminal(path, terminal_app) {
                 Ok(msg) => ok_json(json!({ "message": msg })),
                 Err(e) => err_json(StatusCode::BAD_REQUEST, e),
             }

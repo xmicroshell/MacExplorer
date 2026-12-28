@@ -2,8 +2,8 @@ use macexplorer_core::{
     self as core, BatchUndoCheck, ConflictStrategy, CopyRedoItem, CopyUndoItem, CreateUndoCheck,
     DefaultFileViewerStatus, DirectoryListing, DriveInfo, ExtractZipResult, FileChecksums,
     FileEntry, FilePreview, ItemProperties, RedoCopyBatchResult, SearchQuery, SubfolderItem,
-    SystemOverview, TransferResult, TransferredPair, TrashResult, UndoCopyBatchResult,
-    UndoTargetSnapshot,
+    SystemOverview, TerminalAppInfo, TransferResult, TransferredPair, TrashResult,
+    UndoCopyBatchResult, UndoTargetSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -237,8 +237,13 @@ fn reveal_in_finder(path: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn open_in_terminal(path: String) -> Result<Value, String> {
-    core::open_in_terminal(&path)
+fn list_terminal_apps() -> Vec<TerminalAppInfo> {
+    core::list_terminal_apps()
+}
+
+#[tauri::command]
+fn open_in_terminal(path: String, terminal_app: Option<String>) -> Result<Value, String> {
+    core::open_in_terminal(&path, terminal_app.as_deref())
         .map(|m| json!({ "message": m }))
         .map_err(|e| e.to_string())
 }
@@ -561,6 +566,7 @@ pub fn run() {
             list_recent_files,
             open_with_system,
             reveal_in_finder,
+            list_terminal_apps,
             open_in_terminal,
             set_default_file_viewer,
             get_default_file_viewer_status,

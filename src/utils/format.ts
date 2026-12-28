@@ -4,7 +4,9 @@ import type {
   SkinDefinition,
   SortDirection,
   SortField,
+  UILanguage,
 } from '../api/types';
+import { getStrings, isChineseLanguage } from './i18n';
 
 export const SKIN_CATALOG: SkinDefinition[] = [
   {
@@ -125,7 +127,7 @@ export function formatBytes(bytes: number, isDir = false): string {
 export function formatDriveCapacity(
   availBytes: number,
   totalBytes: number,
-  lang: 'zh-CN' | 'en-US' = 'zh-CN'
+  lang: UILanguage = 'zh-CN'
 ): string {
   const fmt = (b: number) => {
     const gb = b / (1024 * 1024 * 1024);
@@ -134,10 +136,7 @@ export function formatDriveCapacity(
     const mb = b / (1024 * 1024);
     return `${mb.toFixed(0)} MB`;
   };
-  if (lang === 'zh-CN') {
-    return `${fmt(availBytes)} 可用，共 ${fmt(totalBytes)}`;
-  }
-  return `${fmt(availBytes)} free of ${fmt(totalBytes)}`;
+  return getStrings(lang).driveFreeOfTotal(fmt(availBytes), fmt(totalBytes));
 }
 
 export function isValidTimestamp(ms?: number | null): ms is number {
@@ -223,14 +222,14 @@ export interface EntryGroup {
 export function groupEntries(
   entries: FileEntry[],
   groupBy: GroupByField,
-  lang: 'zh-CN' | 'en-US' = 'zh-CN',
+  lang: UILanguage = 'zh-CN',
   translateKindFn?: (k: string) => string
 ): EntryGroup[] {
   if (groupBy === 'none') {
     return [{ key: 'all', label: '', items: entries }];
   }
 
-  const zh = lang === 'zh-CN';
+  const zh = isChineseLanguage(lang);
   const buckets = new Map<string, FileEntry[]>();
   const order: string[] = [];
 

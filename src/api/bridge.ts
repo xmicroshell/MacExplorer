@@ -17,6 +17,7 @@ import type {
   RevealBatch,
   SubfolderItem,
   SystemOverview,
+  TerminalAppInfo,
   TransferResult,
   TransferredPair,
   TrashResult,
@@ -151,8 +152,9 @@ export const explorerApi = {
     callBackend<{ message: string }>('open_with_system', { path }),
   revealInFinder: (path: string) =>
     callBackend<{ message: string }>('reveal_in_finder', { path }),
-  openInTerminal: (path: string) =>
-    callBackend<{ message: string }>('open_in_terminal', { path }),
+  listTerminalApps: () => callBackend<TerminalAppInfo[]>('list_terminal_apps'),
+  openInTerminal: (path: string, terminalApp?: string) =>
+    callBackend<{ message: string }>('open_in_terminal', { path, terminalApp }),
   setDefaultFileViewer: (enable: boolean) =>
     callBackend<{ message: string }>('set_default_file_viewer', { enable }),
   getDefaultFileViewerStatus: () =>

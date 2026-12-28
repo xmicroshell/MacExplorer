@@ -280,10 +280,31 @@ export interface ExplorerTab {
   searchCategory: string;
 }
 
-export type UILanguage = 'zh-CN' | 'en-US';
+export type UILanguage =
+  | 'zh-CN'
+  | 'zh-TW'
+  | 'en-US'
+  | 'ja-JP'
+  | 'ko-KR'
+  | 'de-DE'
+  | 'fr-FR'
+  | 'es-ES';
+
+export type LanguagePreference = 'system' | UILanguage;
+
+export interface TerminalAppInfo {
+  id: string;
+  name: string;
+  appPath: string;
+  installed: boolean;
+  isDefault: boolean;
+}
 
 export interface ExplorerPreferences {
   language: UILanguage;
+  languagePref?: LanguagePreference;
+  terminalApp: string;
+  customTerminalPath?: string;
   skin: SkinId;
   toolbarStyle: ToolbarStyle;
   ribbonPinned: boolean;
@@ -349,3 +370,4 @@ export interface RevealBatch {
   paths: string[];
   selectInParent: boolean;
 }
+

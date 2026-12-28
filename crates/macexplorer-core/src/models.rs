@@ -334,3 +334,14 @@ pub struct DefaultFileViewerStatus {
     pub is_mac_explorer: bool,
     pub current_viewer: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalAppInfo {
+    pub id: String,
+    pub name: String,
+    pub app_path: String,
+    pub installed: bool,
+    pub is_default: bool,
+}
+

@@ -38,13 +38,21 @@ import { TopChrome } from './components/TopChrome';
 import { WorkspaceViews } from './components/WorkspaceViews';
 import { CmdIcon } from './icons/FluentIcons';
 import { formatBytes, SKIN_CATALOG, sortEntries } from './utils/format';
-import { getStrings } from './utils/i18n';
+import {
+  detectSystemLanguage,
+  getStrings,
+  isChineseLanguage,
+  resolveLanguagePreference,
+} from './utils/i18n';
 
 const PREFS_STORAGE_KEY = 'macexplorer_preferences_v2';
 const PINS_STORAGE_KEY = 'macexplorer_pinned_folders_v1';
 
 const DEFAULT_PREFS: ExplorerPreferences = {
-  language: 'zh-CN',
+  language: detectSystemLanguage(),
+  languagePref: 'system',
+  terminalApp: 'default',
+  customTerminalPath: '',
   skin: 'liquid-glass-light',
   toolbarStyle: 'win11-command',
   ribbonPinned: true,
@@ -68,12 +76,25 @@ function loadInitialPrefs(): ExplorerPreferences {
       localStorage.getItem(PREFS_STORAGE_KEY) ||
       localStorage.getItem('macexplorer_preferences_v1');
     if (raw) {
-      return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
+      const parsed = JSON.parse(raw) as Partial<ExplorerPreferences>;
+      const langPref = parsed.languagePref || 'system';
+      const resolvedLang = resolveLanguagePreference(langPref, parsed.language);
+      return {
+        ...DEFAULT_PREFS,
+        ...parsed,
+        languagePref: langPref,
+        language: resolvedLang,
+        terminalApp: parsed.terminalApp || 'default',
+        customTerminalPath: parsed.customTerminalPath || '',
+      };
     }
   } catch {
     // ignore
   }
-  return DEFAULT_PREFS;
+  return {
+    ...DEFAULT_PREFS,
+    language: detectSystemLanguage(),
+  };
 }
 
 function formatPathBasenames(paths: string[], zh: boolean): string {
@@ -232,6 +253,21 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-skin', prefs.skin);
     document.documentElement.setAttribute('lang', prefs.language);
   }, [prefs.skin, prefs.language]);
+
+  useEffect(() => {
+    const onLanguageChange = () => {
+      setPrefs((prev) => {
+        if (prev.languagePref && prev.languagePref !== 'system') {
+          return prev;
+        }
+        const sysLang = detectSystemLanguage();
+        if (prev.language === sysLang) return prev;
+        return { ...prev, language: sysLang };
+      });
+    };
+    window.addEventListener('languagechange', onLanguageChange);
+    return () => window.removeEventListener('languagechange', onLanguageChange);
+  }, []);
 
   // Capture-phase dismissal so Context Menus NEVER get stuck!
   useEffect(() => {
@@ -410,7 +446,7 @@ export const App: React.FC = () => {
         if (!silent) {
           const fallbackLabel = fallbackListing.displayName || meta.title || fallbackListing.path;
           showToast(
-            prefs.language === 'zh-CN'
+            isChineseLanguage(prefs.language)
               ? `原目录已不存在，已自动返回“${fallbackLabel}”`
               : `Folder no longer exists; returned to "${fallbackLabel}"`
           );
@@ -942,7 +978,7 @@ export const App: React.FC = () => {
   const handleNewFolder = useCallback(async () => {
     if (activeTab.location.startsWith('explorer://')) return;
     try {
-      const defaultName = prefs.language === 'zh-CN' ? '新建文件夹' : 'New folder';
+      const defaultName = t.newFolderDefaultName;
       const created = await explorerApi.createFolder(activeTab.location, defaultName);
       const snap = await explorerApi.snapshotUndoTarget(created.path);
       setUndoStack((u) => [
@@ -1031,7 +1067,7 @@ export const App: React.FC = () => {
     if (visibleSelectedPaths.length === 0) return;
     setClipboard({ paths: visibleSelectedPaths, isCut: true });
     showToast(
-      prefs.language === 'zh-CN'
+      isChineseLanguage(prefs.language)
         ? `已剪切 ${visibleSelectedPaths.length} 个项目`
         : `Cut ${visibleSelectedPaths.length} item(s)`
     );
@@ -1041,7 +1077,7 @@ export const App: React.FC = () => {
     if (visibleSelectedPaths.length === 0) return;
     setClipboard({ paths: visibleSelectedPaths, isCut: false });
     showToast(
-      prefs.language === 'zh-CN'
+      isChineseLanguage(prefs.language)
         ? `已复制 ${visibleSelectedPaths.length} 个项目`
         : `Copied ${visibleSelectedPaths.length} item(s)`
     );
@@ -1049,7 +1085,7 @@ export const App: React.FC = () => {
 
   const executeTransfer = useCallback(
     async (sources: string[], destDir: string, isMove: boolean, strategy: ConflictStrategy = 'ask') => {
-      const zh = prefs.language === 'zh-CN';
+      const zh = isChineseLanguage(prefs.language);
       try {
         const res = await explorerApi.transferItems(sources, destDir, isMove, strategy);
         if (res.conflicts.length > 0 && strategy === 'ask') {
@@ -1128,13 +1164,13 @@ export const App: React.FC = () => {
           ]);
           setRedoStack([]);
           showToast(
-            prefs.language === 'zh-CN'
+            isChineseLanguage(prefs.language)
               ? `已将 ${res.trashed.length} 个项目移入回收站`
               : `Moved ${res.trashed.length} item(s) to Recycle Bin`
           );
         } else {
           showToast(
-            prefs.language === 'zh-CN'
+            isChineseLanguage(prefs.language)
               ? `已永久删除 ${res.permanentlyDeleted.length} 个项目`
               : `Permanently deleted ${res.permanentlyDeleted.length} item(s)`
           );
@@ -1158,7 +1194,7 @@ export const App: React.FC = () => {
       try {
         const restored = await explorerApi.restoreTrashItems(ids);
         showToast(
-          prefs.language === 'zh-CN'
+          isChineseLanguage(prefs.language)
             ? `已还原 ${restored.length} 个项目到原位置`
             : `Restored ${restored.length} item(s)`
         );
@@ -1175,7 +1211,7 @@ export const App: React.FC = () => {
     try {
       const res = await explorerApi.emptyTrash();
       showToast(
-        prefs.language === 'zh-CN'
+        isChineseLanguage(prefs.language)
           ? `已清空回收站 (${res.deletedCount} 项)`
           : `Emptied Recycle Bin (${res.deletedCount})`
       );
@@ -1189,7 +1225,7 @@ export const App: React.FC = () => {
   const performUndo = useCallback(
     async (moveStrategy: ConflictStrategy = 'ask', forceConfirmedModified = false) => {
       if (undoBusyRef.current || undoStack.length === 0) return;
-      const zh = prefs.language === 'zh-CN';
+      const zh = isChineseLanguage(prefs.language);
       const op = undoStack[undoStack.length - 1];
       undoBusyRef.current = true;
 
@@ -1618,7 +1654,7 @@ export const App: React.FC = () => {
   const performRedo = useCallback(
     async (moveStrategy: ConflictStrategy = 'ask', forceConfirmedModified = false) => {
       if (undoBusyRef.current || redoStack.length === 0) return;
-      const zh = prefs.language === 'zh-CN';
+      const zh = isChineseLanguage(prefs.language);
       const op = redoStack[redoStack.length - 1];
       undoBusyRef.current = true;
 
@@ -1981,7 +2017,7 @@ export const App: React.FC = () => {
         : activeTab.location;
     navigator.clipboard?.writeText(paths);
     showToast(
-      prefs.language === 'zh-CN'
+      isChineseLanguage(prefs.language)
         ? `已复制路径: ${paths.split('\n')[0]}`
         : `Copied path: ${paths.split('\n')[0]}`
     );
@@ -2020,7 +2056,7 @@ export const App: React.FC = () => {
       openWhenComplete: boolean,
       strategy: ConflictStrategy = 'ask'
     ) => {
-      const zh = prefs.language === 'zh-CN';
+      const zh = isChineseLanguage(prefs.language);
       try {
         const res = await explorerApi.extractZip(zipPath, destDir, strategy);
         if (res.conflicts.length > 0 && strategy === 'ask') {
@@ -2446,8 +2482,12 @@ export const App: React.FC = () => {
           onOpenTerminal={async () => {
             const target =
               selectedEntries.length === 1 ? selectedEntries[0].path : activeTab.location;
+            const termArg =
+              prefs.terminalApp === 'custom' && prefs.customTerminalPath?.trim()
+                ? `custom:${prefs.customTerminalPath.trim()}`
+                : prefs.terminalApp || 'default';
             try {
-              const res = await explorerApi.openInTerminal(target);
+              const res = await explorerApi.openInTerminal(target, termArg);
               showToast(res.message);
             } catch (err) {
               showToast(String(err));
@@ -2686,8 +2726,16 @@ export const App: React.FC = () => {
           }}
           onOpenTerminal={async () => {
             const target = ctxMenu.targetEntry?.path || activeTab.location;
-            const res = await explorerApi.openInTerminal(target);
-            showToast(res.message);
+            const termArg =
+              prefs.terminalApp === 'custom' && prefs.customTerminalPath?.trim()
+                ? `custom:${prefs.customTerminalPath.trim()}`
+                : prefs.terminalApp || 'default';
+            try {
+              const res = await explorerApi.openInTerminal(target, termArg);
+              showToast(res.message);
+            } catch (err) {
+              showToast(String(err));
+            }
           }}
           onRevealFinder={async () => {
             const target = ctxMenu.targetEntry?.path || activeTab.location;

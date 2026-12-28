@@ -358,7 +358,7 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
             id="btn-unified-settings"
             type="button"
             className="icon-btn"
-            title={prefs.language === 'zh-CN' ? '设置 (外观、语言、布局与快捷键)' : 'Settings'}
+            title={t.settingsTitle}
             onClick={props.onOpenSettingsModal}
           >
             <CmdIcon name="settings" size={16} />

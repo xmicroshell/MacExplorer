@@ -10,12 +10,20 @@ import type {
   ItemProperties,
   SkinId,
   SortField,
+  TerminalAppInfo,
   UILanguage,
   ViewMode,
 } from '../api/types';
 import { CmdIcon, FileEntryIcon, FolderIcon } from '../icons/FluentIcons';
 import { formatBytes, formatDateTime, SKIN_CATALOG } from '../utils/format';
-import { getStrings, translateKind } from '../utils/i18n';
+import {
+  detectSystemLanguage,
+  getLanguageNativeName,
+  getStrings,
+  isChineseLanguage,
+  LANGUAGE_OPTIONS,
+  translateKind,
+} from '../utils/i18n';
 
 // Tracks mounted modal order so pressing `Escape` always dismisses only the top-most modal.
 const activeDialogStack: string[] = [];
@@ -162,9 +170,31 @@ export const UnifiedSettingsModal: React.FC<{
   onClose: () => void;
 }> = ({ prefs, onSelectSkin, onUpdatePrefs, onNotify, onClose }) => {
   const t = getStrings(prefs.language);
-  const zh = prefs.language === 'zh-CN';
+  const zh = isChineseLanguage(prefs.language);
   const [tab, setTab] = useState<'appearance' | 'general' | 'system' | 'shortcuts'>('appearance');
   const [isMacExplorerViewer, setIsMacExplorerViewer] = useState<boolean>(false);
+  const [terminalApps, setTerminalApps] = useState<TerminalAppInfo[]>([]);
+  const [scanningTerminals, setScanningTerminals] = useState<boolean>(false);
+
+  const refreshTerminalApps = async (notifyOnDone = false) => {
+    setScanningTerminals(true);
+    try {
+      const list = await explorerApi.listTerminalApps();
+      setTerminalApps(list);
+      if (notifyOnDone) {
+        const installedCount = list.filter((item) => item.installed).length;
+        onNotify(
+          zh
+            ? `已扫描到 ${installedCount} 款可用终端应用`
+            : `Detected ${installedCount} installed terminal app(s)`
+        );
+      }
+    } catch {
+      // ignore
+    } finally {
+      setScanningTerminals(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -176,24 +206,25 @@ export const UnifiedSettingsModal: React.FC<{
       .catch(() => {
         // ignore
       });
+    explorerApi
+      .listTerminalApps()
+      .then((list) => {
+        if (!cancelled) setTerminalApps(list);
+      })
+      .catch(() => {
+        // ignore
+      });
     return () => {
       cancelled = true;
     };
   }, [tab]);
 
-  const tabs = zh
-    ? [
-        { id: 'appearance', label: '外观与布局' },
-        { id: 'general', label: '常规与语言' },
-        { id: 'system', label: '查看与系统' },
-        { id: 'shortcuts', label: '快捷键' },
-      ]
-    : [
-        { id: 'appearance', label: 'Appearance' },
-        { id: 'general', label: 'General & Language' },
-        { id: 'system', label: 'View & System' },
-        { id: 'shortcuts', label: 'Shortcuts' },
-      ];
+  const tabs = [
+    { id: 'appearance', label: t.settingsTabAppearance },
+    { id: 'general', label: t.settingsTabGeneral },
+    { id: 'system', label: t.settingsTabSystem },
+    { id: 'shortcuts', label: t.settingsTabShortcuts },
+  ];
 
   const shortcutRows = zh
     ? [
@@ -233,11 +264,99 @@ export const UnifiedSettingsModal: React.FC<{
         ['F5', 'Refresh current directory'],
       ];
 
+  const isSystemLang = !prefs.languagePref || prefs.languagePref === 'system';
+  const detectedSysLang = detectSystemLanguage();
+  const defaultTerm = terminalApps.find((a) => a.isDefault);
+  const installedThirdPartyTerms = terminalApps.filter((a) => !a.isDefault && a.installed);
+  const notInstalledTerms = terminalApps.filter((a) => !a.isDefault && !a.installed);
+  const normalizedTerminalVal =
+    !prefs.terminalApp || prefs.terminalApp === 'terminal' ? 'default' : prefs.terminalApp;
+
+  const renderTerminalSelector = () => (
+    <>
+      <div style={{ fontWeight: 600 }}>{t.terminalSectionTitle}</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <select
+          id="select-terminal-app"
+          value={normalizedTerminalVal}
+          onChange={(e) => onUpdatePrefs({ terminalApp: e.target.value })}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            height: 32,
+            padding: '0 8px',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid var(--border-strong)',
+            background: 'var(--bg-input)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <option value="default">
+            {t.terminalDefaultOpt(defaultTerm?.name || 'Terminal')}
+          </option>
+          {installedThirdPartyTerms.length > 0 && (
+            <optgroup label={t.terminalInstalledGroup}>
+              {installedThirdPartyTerms.map((term) => (
+                <option key={term.id} value={term.id}>
+                  {term.name} ({term.appPath})
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {notInstalledTerms.length > 0 && (
+            <optgroup label={t.terminalNotInstalledGroup}>
+              {notInstalledTerms.map((term) => (
+                <option
+                  key={term.id}
+                  value={term.id}
+                  disabled={normalizedTerminalVal !== term.id}
+                >
+                  {term.name} — {t.terminalNotInstalledSuffix}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <option value="custom">{t.terminalCustomOpt}</option>
+        </select>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={scanningTerminals}
+          onClick={() => refreshTerminalApps(true)}
+          style={{ height: 32, flexShrink: 0 }}
+        >
+          ↻ {t.terminalRescanBtn}
+        </button>
+      </div>
+      {normalizedTerminalVal === 'custom' && (
+        <input
+          type="text"
+          value={prefs.customTerminalPath || ''}
+          onChange={(e) => onUpdatePrefs({ customTerminalPath: e.target.value })}
+          placeholder={t.terminalCustomPlaceholder}
+          style={{
+            height: 32,
+            padding: '0 10px',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid var(--border-strong)',
+            background: 'var(--bg-input)',
+            color: 'var(--text-primary)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 12,
+          }}
+        />
+      )}
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+        {t.terminalHint}
+      </div>
+    </>
+  );
+
   return (
     <DraggableDialogFrame
-      title={zh ? 'MacExplorer 设置' : 'MacExplorer Settings'}
-      width={556}
-      height={536}
+      title={t.settingsTitle}
+      width={564}
+      height={556}
       onClose={onClose}
       tabs={tabs}
       activeTab={tab}
@@ -345,30 +464,53 @@ export const UnifiedSettingsModal: React.FC<{
       {tab === 'general' && (
         <>
           <div style={{ fontWeight: 600 }}>{t.uiLanguageLabel}</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{
-                borderColor: prefs.language === 'zh-CN' ? 'var(--accent)' : undefined,
-                fontWeight: prefs.language === 'zh-CN' ? 600 : 400,
-              }}
-              onClick={() => onUpdatePrefs({ language: 'zh-CN' })}
-            >
-              简体中文 (zh-CN) {prefs.language === 'zh-CN' ? '✓' : ''}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{
-                borderColor: prefs.language === 'en-US' ? 'var(--accent)' : undefined,
-                fontWeight: prefs.language === 'en-US' ? 600 : 400,
-              }}
-              onClick={() => onUpdatePrefs({ language: 'en-US' })}
-            >
-              English (en-US) {prefs.language === 'en-US' ? '✓' : ''}
-            </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{
+              width: '100%',
+              justifyContent: 'center',
+              borderColor: isSystemLang ? 'var(--accent)' : undefined,
+              fontWeight: isSystemLang ? 600 : 400,
+            }}
+            onClick={() =>
+              onUpdatePrefs({
+                languagePref: 'system',
+                language: detectedSysLang,
+              })
+            }
+          >
+            {t.followSystemLanguage(getLanguageNativeName(detectedSysLang))}{' '}
+            {isSystemLang ? '✓' : ''}
+          </button>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            {LANGUAGE_OPTIONS.map((opt) => {
+              const active = !isSystemLang && prefs.language === opt.code;
+              return (
+                <button
+                  key={opt.code}
+                  type="button"
+                  className="btn-secondary"
+                  style={{
+                    borderColor: active ? 'var(--accent)' : undefined,
+                    fontWeight: active ? 600 : 400,
+                  }}
+                  onClick={() =>
+                    onUpdatePrefs({
+                      languagePref: opt.code,
+                      language: opt.code,
+                    })
+                  }
+                >
+                  {opt.nativeName} ({opt.code}) {active ? '✓' : ''}
+                </button>
+              );
+            })}
           </div>
+
+          <div className="menu-sep" />
+
+          {renderTerminalSelector()}
 
           <div className="menu-sep" />
 
@@ -464,6 +606,9 @@ export const UnifiedSettingsModal: React.FC<{
             />
             {t.optClassicContext}
           </label>
+
+          <div className="menu-sep" />
+          {renderTerminalSelector()}
 
           <div className="menu-sep" />
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -1287,7 +1432,7 @@ export const ConflictModal: React.FC<{
   onCancel: () => void;
 }> = ({ language, conflicts, contextMode = 'transfer', onResolve, onCancel }) => {
   const t = getStrings(language);
-  const zh = language === 'zh-CN';
+  const zh = isChineseLanguage(language);
   const isExtract = contextMode === 'extract-zip';
   const firstName = conflicts[0]?.name || '';
   const hasExisting = conflicts.some((c) => c.conflictKind !== 'intraBatch');
