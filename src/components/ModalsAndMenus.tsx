@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { explorerApi } from '../api/bridge';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
+import { explorerApi, isTauriRuntime } from '../api/bridge';
 import type {
   ClipboardState,
   ConflictInfo,
@@ -12,6 +13,8 @@ import type {
   SortField,
   TerminalAppInfo,
   UILanguage,
+  UpdateCheckResult,
+  UpdateProgressPayload,
   ViewMode,
 } from '../api/types';
 import { CmdIcon, FileEntryIcon, FolderIcon } from '../icons/FluentIcons';
@@ -167,8 +170,9 @@ export const UnifiedSettingsModal: React.FC<{
   onSelectSkin: (skin: SkinId) => void;
   onUpdatePrefs: (patch: Partial<ExplorerPreferences>) => void;
   onNotify: (msg: string) => void;
+  onOpenCheckUpdates?: () => void;
   onClose: () => void;
-}> = ({ prefs, onSelectSkin, onUpdatePrefs, onNotify, onClose }) => {
+}> = ({ prefs, onSelectSkin, onUpdatePrefs, onNotify, onOpenCheckUpdates, onClose }) => {
   const t = getStrings(prefs.language);
   const zh = isChineseLanguage(prefs.language);
   const [tab, setTab] = useState<'appearance' | 'general' | 'system' | 'shortcuts'>('appearance');
@@ -352,6 +356,36 @@ export const UnifiedSettingsModal: React.FC<{
     </>
   );
 
+  const renderFolderSortModeSelector = () => (
+    <>
+      <div style={{ fontWeight: 600 }}>{t.sortFolderModeSection}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{
+            borderColor: prefs.foldersBeforeFiles ? 'var(--accent)' : undefined,
+            fontWeight: prefs.foldersBeforeFiles ? 600 : 400,
+          }}
+          onClick={() => onUpdatePrefs({ foldersBeforeFiles: true })}
+        >
+          {t.sortFoldersSeparateDesc} {prefs.foldersBeforeFiles ? '✓' : ''}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{
+            borderColor: !prefs.foldersBeforeFiles ? 'var(--accent)' : undefined,
+            fontWeight: !prefs.foldersBeforeFiles ? 600 : 400,
+          }}
+          onClick={() => onUpdatePrefs({ foldersBeforeFiles: false })}
+        >
+          {t.sortFoldersMixedDesc} {!prefs.foldersBeforeFiles ? '✓' : ''}
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <DraggableDialogFrame
       title={t.settingsTitle}
@@ -362,9 +396,24 @@ export const UnifiedSettingsModal: React.FC<{
       activeTab={tab}
       onSelectTab={(id) => setTab(id as typeof tab)}
       footer={
-        <button type="button" className="btn-primary" onClick={onClose}>
-          {t.okBtn}
-        </button>
+        <>
+          {onOpenCheckUpdates && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ marginRight: 'auto' }}
+              onClick={() => {
+                onClose();
+                onOpenCheckUpdates();
+              }}
+            >
+              ↻ {t.checkForUpdatesMenu}
+            </button>
+          )}
+          <button type="button" className="btn-primary" onClick={onClose}>
+            {t.okBtn}
+          </button>
+        </>
       }
     >
       {tab === 'appearance' && (
@@ -559,16 +608,22 @@ export const UnifiedSettingsModal: React.FC<{
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input
               type="checkbox"
-              checked={prefs.foldersBeforeFiles}
-              onChange={(e) => onUpdatePrefs({ foldersBeforeFiles: e.target.checked })}
+              checked={prefs.confirmBeforeCloseLastTab}
+              onChange={(e) => onUpdatePrefs({ confirmBeforeCloseLastTab: e.target.checked })}
             />
-            {t.optFoldersFirst}
+            {t.optConfirmCloseLastTab}
           </label>
+
+          <div className="menu-sep" />
+          {renderFolderSortModeSelector()}
         </>
       )}
 
       {tab === 'system' && (
         <>
+          {renderFolderSortModeSelector()}
+          <div className="menu-sep" />
+
           <div style={{ fontWeight: 600 }}>{t.viewAndMenuSection}</div>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -746,16 +801,36 @@ export const ExplorerContextMenu: React.FC<{
   const { menu } = props;
   const t = getStrings(props.language);
   const [expandedClassic, setExpandedClassic] = useState(props.classicByDefault);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [clampedPos, setClampedPos] = useState<{ left: number; top: number }>(() => ({
+    left: Math.max(8, Math.min(menu.x, window.innerWidth - 252)),
+    top: Math.max(8, Math.min(menu.y, window.innerHeight - 340)),
+  }));
 
-  const left = Math.min(menu.x, window.innerWidth - 260);
-  const top = Math.min(menu.y, window.innerHeight - 390);
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    const w = el?.offsetWidth || 244;
+    const h = el?.offsetHeight || 320;
+    const nextLeft = Math.max(8, Math.min(menu.x, window.innerWidth - w - 8));
+    const nextTop = Math.max(8, Math.min(menu.y, window.innerHeight - h - 8));
+    setClampedPos((prev) =>
+      prev.left === nextLeft && prev.top === nextTop ? prev : { left: nextLeft, top: nextTop }
+    );
+  }, [menu.x, menu.y, menu.targetEntry, expandedClassic]);
+
   const entry = menu.targetEntry;
 
   if (entry) {
     return (
       <div
+        ref={menuRef}
         className="floating-menu"
-        style={{ left, top, maxHeight: 'calc(100vh - 24px)', overflowY: 'auto' }}
+        style={{
+          left: clampedPos.left,
+          top: clampedPos.top,
+          maxHeight: 'calc(100vh - 16px)',
+          overflowY: 'auto',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {!expandedClassic && !props.isTrashView && (
@@ -1054,8 +1129,14 @@ export const ExplorerContextMenu: React.FC<{
 
   return (
     <div
+      ref={menuRef}
       className="floating-menu"
-      style={{ left, top }}
+      style={{
+        left: clampedPos.left,
+        top: clampedPos.top,
+        maxHeight: 'calc(100vh - 16px)',
+        overflowY: 'auto',
+      }}
       onClick={(e) => e.stopPropagation()}
     >
       <button
@@ -1657,6 +1738,431 @@ export const ConfirmActionModal: React.FC<{
       }
     >
       <div style={{ lineHeight: 1.55, fontSize: 13 }}>{message}</div>
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 7. GitHub Release Check & Auto-Update Modal ==================== */
+export const UpdateCenterModal: React.FC<{
+  language: UILanguage;
+  onNotify: (msg: string) => void;
+  onClose: () => void;
+}> = ({ language, onNotify, onClose }) => {
+  const t = getStrings(language);
+  const zh = isChineseLanguage(language);
+
+  const [phase, setPhase] = useState<
+    | 'checking'
+    | 'up_to_date'
+    | 'downloading'
+    | 'installed_relaunching'
+    | 'saved_to_downloads'
+    | 'no_compatible_asset'
+    | 'query_error'
+    | 'download_error'
+  >('checking');
+
+  const [checkData, setCheckData] = useState<UpdateCheckResult | null>(null);
+  const [progress, setProgress] = useState<UpdateProgressPayload | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [installedPath, setInstalledPath] = useState<string>('');
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let unlistenFn: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      listen<UpdateProgressPayload>('explorer://update-progress', (ev) => {
+        if (mountedRef.current) {
+          setProgress(ev.payload);
+        }
+      })
+        .then((fn) => {
+          unlistenFn = fn;
+        })
+        .catch(() => {
+          // ignore
+        });
+    }
+    return () => {
+      mountedRef.current = false;
+      if (unlistenFn) unlistenFn();
+    };
+  }, []);
+
+  const startAutoDownload = useCallback(async (info: UpdateCheckResult) => {
+    if (!info.assetName || !info.assetDownloadUrl) {
+      setPhase('no_compatible_asset');
+      return;
+    }
+    setPhase('downloading');
+    setErrorMessage('');
+    setProgress({
+      stage: 'downloading',
+      percent: 0,
+      downloadedBytes: 0,
+      totalBytes: info.assetSize ?? null,
+    });
+    try {
+      const res = await explorerApi.installGithubUpdate({
+        assetName: info.assetName,
+        assetUrl: info.assetDownloadUrl,
+        assetSize: info.assetSize,
+        sha256sumsUrl: info.sha256sumsUrl,
+        targetVersion: info.latestVersion || info.currentVersion,
+      });
+      if (!mountedRef.current) return;
+      setInstalledPath(res.installedPath);
+      if (res.action === 'relaunching') {
+        setPhase('installed_relaunching');
+      } else {
+        setPhase('saved_to_downloads');
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+      setPhase('download_error');
+    }
+  }, []);
+
+  const runCheck = useCallback(async () => {
+    setPhase('checking');
+    setErrorMessage('');
+    setProgress(null);
+    try {
+      const res = await explorerApi.checkGithubUpdate();
+      if (!mountedRef.current) return;
+      setCheckData(res);
+      if (res.status === 'network_error') {
+        setErrorMessage(res.errorDetail || 'Network connection failed');
+        setPhase('query_error');
+      } else if (res.status === 'update_available') {
+        // Automatically download & install as soon as a compatible newer release is found
+        void startAutoDownload(res);
+      } else if (res.status === 'no_compatible_asset') {
+        setPhase('no_compatible_asset');
+      } else {
+        setPhase('up_to_date');
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+      setPhase('query_error');
+    }
+  }, [startAutoDownload]);
+
+  useEffect(() => {
+    void runCheck();
+  }, [runCheck]);
+
+  const releasesUrl = checkData?.htmlUrl || 'https://github.com/xmicroshell/MacExplorer/releases';
+
+  const openReleasesInBrowser = () => {
+    if (isTauriRuntime()) {
+      void explorerApi.openExternalUrl(releasesUrl);
+    } else {
+      window.open(releasesUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const renderProgressStageLabel = () => {
+    const st = progress?.stage || 'downloading';
+    if (st === 'verifying') {
+      return zh ? '正在校验安装包 SHA-256 完整性…' : 'Verifying SHA-256 package integrity…';
+    }
+    if (st === 'extracting') {
+      return zh ? '正在解压新版本应用包…' : 'Extracting new application bundle…';
+    }
+    if (st === 'installing') {
+      return zh ? '正在替换安装新版本…' : 'Installing update…';
+    }
+    return zh ? '发现新版本，正在自动从 GitHub 下载更新包…' : 'New version found — downloading update from GitHub…';
+  };
+
+  const pctValue =
+    progress?.percent != null ? Math.max(2, Math.min(100, Math.round(progress.percent))) : 25;
+
+  const isBusy = phase === 'checking' || phase === 'downloading' || phase === 'installed_relaunching';
+
+  return (
+    <DraggableDialogFrame
+      title={zh ? '检查更新 (GitHub Release)' : 'Check for Updates (GitHub Release)'}
+      width={500}
+      onClose={() => {
+        if (!isBusy) onClose();
+      }}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ marginRight: 'auto' }}
+            onClick={openReleasesInBrowser}
+          >
+            {zh ? '打开 GitHub Releases 页面' : 'Open GitHub Releases'}
+          </button>
+
+          {(phase === 'query_error' || phase === 'up_to_date' || phase === 'no_compatible_asset') && (
+            <button type="button" className="btn-secondary" onClick={() => void runCheck()}>
+              ↻ {zh ? '重新检查' : 'Retry Check'}
+            </button>
+          )}
+
+          {phase === 'download_error' && checkData && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void startAutoDownload(checkData)}
+            >
+              ↻ {zh ? '重试下载与更新' : 'Retry Download'}
+            </button>
+          )}
+
+          <button type="button" className="btn-primary" disabled={isBusy} onClick={onClose}>
+            {t.okBtn}
+          </button>
+        </>
+      }
+    >
+      {phase === 'checking' && (
+        <div style={{ padding: '16px 4px', lineHeight: 1.6 }}>
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+            {zh ? '正在查询 GitHub 最新版本信息…' : 'Checking GitHub Releases for updates…'}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
+            {zh
+              ? '正在匹配适合当前系统环境与芯片架构的安装包，请稍候…'
+              : 'Looking for a release package matching your OS and CPU architecture…'}
+          </div>
+        </div>
+      )}
+
+      {phase === 'up_to_date' && checkData && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '8px 2px' }}>
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(34, 197, 94, 0.10)',
+              border: '1px solid rgba(34, 197, 94, 0.35)',
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+              ✓{' '}
+              {zh
+                ? `当前已是最新版本 (v${checkData.currentVersion})`
+                : `MacExplorer is up to date (v${checkData.currentVersion})`}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              {zh
+                ? `当前系统环境：${checkData.systemOs} (${checkData.systemArch})`
+                : `Current environment: ${checkData.systemOs} (${checkData.systemArch})`}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phase === 'downloading' && checkData && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+            {zh
+              ? `发现新版本 v${checkData.latestVersion}（当前 v${checkData.currentVersion}）`
+              : `Update Available: v${checkData.latestVersion} (Current: v${checkData.currentVersion})`}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+            {renderProgressStageLabel()}
+          </div>
+          <div className="drive-capacity-track" style={{ height: 10 }}>
+            <div
+              className="drive-capacity-fill"
+              style={{ width: `${pctValue}%`, transition: 'width 0.18s ease' }}
+            />
+          </div>
+          <div
+            className="mono-meta"
+            style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}
+          >
+            <span>{checkData.assetName}</span>
+            <span>
+              {formatBytes(progress?.downloadedBytes || 0)}
+              {progress?.totalBytes ? ` / ${formatBytes(progress.totalBytes)}` : ''}{' '}
+              {progress?.percent != null ? `(${Math.round(progress.percent)}%)` : ''}
+            </span>
+          </div>
+          {checkData.releaseNotes && (
+            <div className="preview-code-box" style={{ maxHeight: 150, fontSize: 11.5 }}>
+              {checkData.releaseNotes}
+            </div>
+          )}
+        </div>
+      )}
+
+      {phase === 'installed_relaunching' && (
+        <div
+          style={{
+            padding: '14px',
+            borderRadius: 'var(--radius-md)',
+            background: 'rgba(34, 197, 94, 0.12)',
+            border: '1px solid rgba(34, 197, 94, 0.38)',
+            lineHeight: 1.6,
+          }}
+        >
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+            ✓{' '}
+            {zh
+              ? `新版本 v${checkData?.latestVersion || ''} 安装就绪，正在自动重启 MacExplorer…`
+              : `Version v${checkData?.latestVersion || ''} is ready — restarting MacExplorer…`}
+          </div>
+          <div className="mono-meta" style={{ marginTop: 4, fontSize: 11.5 }}>
+            {installedPath}
+          </div>
+        </div>
+      )}
+
+      {phase === 'saved_to_downloads' && (
+        <div
+          style={{
+            padding: '14px',
+            borderRadius: 'var(--radius-md)',
+            background: 'rgba(0, 120, 212, 0.10)',
+            border: '1px solid var(--accent)',
+            lineHeight: 1.6,
+          }}
+        >
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+            ✓{' '}
+            {zh
+              ? `新版本安装包已下载至本地并打开所在目录`
+              : `Update package downloaded to your Downloads folder`}
+          </div>
+          <div className="mono-meta" style={{ marginTop: 6, fontSize: 11.5, wordBreak: 'break-all' }}>
+            {installedPath}
+          </div>
+        </div>
+      )}
+
+      {phase === 'no_compatible_asset' && checkData && (
+        <div style={{ lineHeight: 1.6, fontSize: 12.5 }}>
+          <div style={{ fontWeight: 600 }}>
+            {zh
+              ? `检测到新版本 v${checkData.latestVersion}，但暂未找到匹配当前系统 (${checkData.systemOs}/${checkData.systemArch}) 的自动更新包。`
+              : `Found v${checkData.latestVersion}, but no auto-update package matched ${checkData.systemOs}/${checkData.systemArch}.`}
+          </div>
+          <div style={{ color: 'var(--text-muted)', marginTop: 6 }}>
+            {zh
+              ? '请点击下方「打开 GitHub Releases 页面」手动查看与下载。'
+              : 'Click "Open GitHub Releases" below to download manually.'}
+          </div>
+        </div>
+      )}
+
+      {(phase === 'query_error' || phase === 'download_error') && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(245, 158, 11, 0.12)',
+              border: '1px solid rgba(245, 158, 11, 0.45)',
+              lineHeight: 1.6,
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+              ⚠{' '}
+              {phase === 'query_error'
+                ? zh
+                  ? '查询 GitHub Release 更新失败'
+                  : 'Unable to Reach GitHub Releases API'
+                : zh
+                ? '从 GitHub 下载更新包失败或连接中断'
+                : 'Update Package Download Interrupted'}
+            </div>
+            <div style={{ fontSize: 12.5, marginTop: 6, color: 'var(--text-secondary)' }}>
+              {zh
+                ? '当前网络访问 GitHub 不稳定（国内网络直连 GitHub API 或 Release 下载节点时常出现连接超时、TLS 重置或限速中断）。建议开启或检查系统网络代理（已自动兼容 macOS 系统代理与 HTTPS_PROXY）后点击「重试」，或前往 GitHub Releases 页面手动下载。'
+                : 'GitHub API or release CDN could not be reached reliably (timeouts or connection resets are common on restricted networks). Please verify your network or system proxy and click Retry, or open the GitHub Releases page manually.'}
+            </div>
+          </div>
+
+          {errorMessage && (
+            <div className="preview-code-box" style={{ fontSize: 11, maxHeight: 88 }}>
+              {errorMessage}
+            </div>
+          )}
+
+          {phase === 'download_error' && checkData?.assetDownloadUrl && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => {
+                navigator.clipboard?.writeText(checkData.assetDownloadUrl!);
+                onNotify(
+                  zh
+                    ? '已复制更新包直链到剪贴板'
+                    : 'Copied direct release asset URL to clipboard'
+                );
+              }}
+            >
+              {zh ? '复制更新包下载直链' : 'Copy Direct Asset Download URL'}
+            </button>
+          )}
+        </div>
+      )}
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 8. Close Last Open Tab / Quit App Confirmation Modal ==================== */
+export const CloseLastTabConfirmModal: React.FC<{
+  prefs: ExplorerPreferences;
+  onUpdatePrefs: (patch: Partial<ExplorerPreferences>) => void;
+  onConfirmQuit: () => void;
+  onCancel: () => void;
+}> = ({ prefs, onUpdatePrefs, onConfirmQuit, onCancel }) => {
+  const t = getStrings(prefs.language);
+  const dontAskAgainChecked = !prefs.confirmBeforeCloseLastTab;
+
+  return (
+    <DraggableDialogFrame
+      title={t.closeLastTabTitle}
+      width={446}
+      onClose={onCancel}
+      footer={
+        <>
+          <button type="button" className="btn-primary" onClick={onConfirmQuit}>
+            {t.quitAppBtn}
+          </button>
+          <button type="button" className="btn-secondary" onClick={onCancel}>
+            {t.cancelBtn}
+          </button>
+        </>
+      }
+    >
+      <div style={{ lineHeight: 1.6, fontSize: 13 }}>{t.closeLastTabMessage}</div>
+      <label
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          marginTop: 6,
+          padding: '8px 10px',
+          borderRadius: 'var(--radius-sm)',
+          background: 'var(--bg-input)',
+          border: '1px solid var(--border-subtle)',
+          fontSize: 12.5,
+          cursor: 'pointer',
+        }}
+      >
+        <input
+          type="checkbox"
+          checked={dontAskAgainChecked}
+          onChange={(e) => {
+            onUpdatePrefs({ confirmBeforeCloseLastTab: !e.target.checked });
+          }}
+        />
+        <span>{t.closeLastTabDontAskAgain}</span>
+      </label>
     </DraggableDialogFrame>
   );
 };

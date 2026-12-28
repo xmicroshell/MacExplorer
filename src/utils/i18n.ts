@@ -165,6 +165,13 @@ export interface UIStrings {
   colDateDeleted: string;
   ascending: string;
   descending: string;
+  sortFolderFileHeader: string;
+  sortFoldersSeparate: string;
+  sortFoldersMixed: string;
+  sortFolderModeSection: string;
+  sortFoldersSeparateDesc: string;
+  sortFoldersMixedDesc: string;
+  checkForUpdatesMenu: string;
   groupByHeader: string;
   groupNone: string;
 
@@ -289,6 +296,11 @@ export interface UIStrings {
   habitsSection: string;
   optDoubleClick: string;
   optEnterOpens: string;
+  optConfirmCloseLastTab: string;
+  closeLastTabTitle: string;
+  closeLastTabMessage: string;
+  closeLastTabDontAskAgain: string;
+  quitAppBtn: string;
   optFoldersFirst: string;
   viewAndMenuSection: string;
   optClassicContext: string;
@@ -386,6 +398,13 @@ const ZH_CN: UIStrings = {
   colDateDeleted: '删除日期',
   ascending: '递增',
   descending: '递减',
+  sortFolderFileHeader: '文件夹与文件顺序',
+  sortFoldersSeparate: '文件夹与文件分开排序 (文件夹置顶)',
+  sortFoldersMixed: '文件夹与文件共同混合排序',
+  sortFolderModeSection: '排序时文件夹与文件排列方式：',
+  sortFoldersSeparateDesc: '分开排序（文件夹置顶）',
+  sortFoldersMixedDesc: '共同排序（按日期/名称等混合）',
+  checkForUpdatesMenu: '检查更新…',
   groupByHeader: '分组依据',
   groupNone: '(无)',
 
@@ -514,6 +533,11 @@ const ZH_CN: UIStrings = {
   habitsSection: '鼠标与键盘操作习惯 (Windows 操作直觉)',
   optDoubleClick: '通过双击打开项目 (单击选中)',
   optEnterOpens: '按 Enter 打开项目、按 F2 重命名 (修复 macOS 访达回车改名痛点)',
+  optConfirmCloseLastTab: '关闭最后一个标签页时弹窗提醒是否退出应用',
+  closeLastTabTitle: '关闭最后一个标签页',
+  closeLastTabMessage: '当前仅剩最后一个标签页，关闭该标签页将退出 MacExplorer 应用。是否确认退出？',
+  closeLastTabDontAskAgain: '下次不再提醒（可在“设置 → 常规与语言”中重新开启）',
+  quitAppBtn: '退出应用',
   optFoldersFirst: '排序时始终将文件夹排在文件之前',
   viewAndMenuSection: '查看与右键菜单',
   optClassicContext: '默认直接展开完整的 Windows 10 经典右键菜单',
@@ -607,6 +631,13 @@ const ZH_TW: UIStrings = {
   colDateDeleted: '刪除日期',
   ascending: '遞增',
   descending: '遞減',
+  sortFolderFileHeader: '資料夾與檔案順序',
+  sortFoldersSeparate: '資料夾與檔案分開排序 (資料夾置頂)',
+  sortFoldersMixed: '資料夾與檔案共同混合排序',
+  sortFolderModeSection: '排序時資料夾與檔案排列方式：',
+  sortFoldersSeparateDesc: '分開排序（資料夾置頂）',
+  sortFoldersMixedDesc: '共同排序（按日期/名稱等混合）',
+  checkForUpdatesMenu: '檢查更新…',
   groupByHeader: '分組依據',
   groupNone: '(無)',
   viewLabels: {
@@ -708,6 +739,11 @@ const ZH_TW: UIStrings = {
   habitsSection: '滑鼠與鍵盤操作習慣',
   optDoubleClick: '按兩下開啟項目 (按一下選取)',
   optEnterOpens: '按 Enter 開啟項目、按 F2 重新命名 (Windows 操作直覺)',
+  optConfirmCloseLastTab: '關閉最後一個分頁時彈窗提醒是否結束應用程式',
+  closeLastTabTitle: '關閉最後一個分頁',
+  closeLastTabMessage: '目前僅剩最後一個分頁，關閉該分頁將結束 MacExplorer 應用程式。是否確認結束？',
+  closeLastTabDontAskAgain: '下次不再提醒（可在「設定 → 一般與語言」中重新開啟）',
+  quitAppBtn: '結束應用程式',
   optFoldersFirst: '排序時一律將資料夾排在檔案之前',
   viewAndMenuSection: '檢視與右鍵選單',
   optClassicContext: '預設展開完整的 Windows 10 經典右鍵選單',
@@ -796,6 +832,13 @@ const EN_US: UIStrings = {
   colDateDeleted: 'Date Deleted',
   ascending: 'Ascending',
   descending: 'Descending',
+  sortFolderFileHeader: 'Folders & files order',
+  sortFoldersSeparate: 'Separate folders & files (Folders on top)',
+  sortFoldersMixed: 'Sort folders & files together (Mixed)',
+  sortFolderModeSection: 'Folder & File Sorting Mode:',
+  sortFoldersSeparateDesc: 'Separate (Folders on top)',
+  sortFoldersMixedDesc: 'Mixed together (By date/name)',
+  checkForUpdatesMenu: 'Check for Updates…',
   groupByHeader: 'Group by',
   groupNone: '(None)',
 
@@ -926,6 +969,11 @@ const EN_US: UIStrings = {
   habitsSection: 'Click & Keyboard Behavior (Windows Habits on macOS)',
   optDoubleClick: 'Double-click to open an item (single-click to select)',
   optEnterOpens: 'Pressing Enter opens item & F2 renames (Windows standard)',
+  optConfirmCloseLastTab: 'Confirm before quitting when closing the last open tab',
+  closeLastTabTitle: 'Close Last Tab',
+  closeLastTabMessage: 'This is the only open tab. Closing it will quit MacExplorer. Do you want to quit?',
+  closeLastTabDontAskAgain: 'Don’t ask again (can be re-enabled in Settings → General & Language)',
+  quitAppBtn: 'Quit App',
   optFoldersFirst: 'Always group folders before files when sorting',
   viewAndMenuSection: 'View & Context Menu',
   optClassicContext: 'Always open full classic Windows 10 right-click menu by default',

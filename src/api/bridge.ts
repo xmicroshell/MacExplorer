@@ -23,6 +23,8 @@ import type {
   TrashResult,
   UndoCopyBatchResult,
   UndoTargetSnapshot,
+  UpdateCheckResult,
+  UpdateInstallResult,
 } from './types';
 
 export function isTauriRuntime(): boolean {
@@ -161,4 +163,19 @@ export const explorerApi = {
     callBackend<DefaultFileViewerStatus>('get_default_file_viewer_status'),
   takePendingRevealPaths: () =>
     callBackend<RevealBatch[]>('take_pending_reveal_paths'),
+  syncMenuLanguage: (language: string) =>
+    callBackend<{ ok: boolean }>('sync_menu_language', { language }),
+  openExternalUrl: (url: string) =>
+    callBackend<{ ok: boolean }>('open_external_url', { url }),
+  startNativeFileDrag: (paths: string[]) =>
+    callBackend<{ started: boolean }>('start_native_file_drag', { paths }),
+  quitApplication: () => callBackend<{ ok: boolean }>('quit_application'),
+  checkGithubUpdate: () => callBackend<UpdateCheckResult>('check_github_update'),
+  installGithubUpdate: (params: {
+    assetName: string;
+    assetUrl: string;
+    assetSize?: number | null;
+    sha256sumsUrl?: string | null;
+    targetVersion: string;
+  }) => callBackend<UpdateInstallResult>('install_github_update', params),
 };

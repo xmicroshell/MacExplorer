@@ -25,6 +25,7 @@ interface NavigationPaneProps {
   onUnpinFolder: (path: string) => void;
   onReorderPinnedFolders: (next: KnownFolder[]) => void;
   onDropPathsToFolder: (paths: string[], targetDir: string) => void;
+  externalDropHoverPath?: string | null;
 }
 
 const TreeNode: React.FC<{
@@ -36,6 +37,7 @@ const TreeNode: React.FC<{
   currentLocation: string;
   refreshVersion: number;
   showHiddenFiles: boolean;
+  externalDropHoverPath?: string | null;
   onNavigate: (loc: string) => void;
   onOpenInNewTab: (loc: string) => void;
   onDropPathsToFolder: (paths: string[], targetDir: string) => void;
@@ -48,6 +50,7 @@ const TreeNode: React.FC<{
   currentLocation,
   refreshVersion,
   showHiddenFiles,
+  externalDropHoverPath,
   onNavigate,
   onOpenInNewTab,
   onDropPathsToFolder,
@@ -78,11 +81,13 @@ const TreeNode: React.FC<{
   };
 
   const active = currentLocation === path;
+  const isDropActive = dropHover || externalDropHoverPath === path;
 
   return (
     <div>
       <div
-        className={`nav-item ${active ? 'active' : ''} ${dropHover ? 'drop-target' : ''}`}
+        data-drop-folder-path={path}
+        className={`nav-item ${active ? 'active' : ''} ${isDropActive ? 'drop-target' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => onNavigate(path)}
         onAuxClick={(e) => {
@@ -129,6 +134,7 @@ const TreeNode: React.FC<{
               currentLocation={currentLocation}
               refreshVersion={refreshVersion}
               showHiddenFiles={showHiddenFiles}
+              externalDropHoverPath={externalDropHoverPath}
               onNavigate={onNavigate}
               onOpenInNewTab={onOpenInNewTab}
               onDropPathsToFolder={onDropPathsToFolder}
@@ -154,6 +160,7 @@ export const NavigationPane: React.FC<NavigationPaneProps> = ({
   onUnpinFolder,
   onReorderPinnedFolders,
   onDropPathsToFolder,
+  externalDropHoverPath,
 }) => {
   const t = getStrings(language);
   const [quickOpen, setQuickOpen] = useState(true);
@@ -315,8 +322,9 @@ export const NavigationPane: React.FC<NavigationPaneProps> = ({
                 <div
                   key={pf.path}
                   data-qa-index={idx}
+                  data-drop-folder-path={pf.path}
                   className={`nav-item qa-row ${currentLocation === pf.path ? 'active' : ''} ${
-                    dropTarget === pf.path ? 'drop-target' : ''
+                    dropTarget === pf.path || externalDropHoverPath === pf.path ? 'drop-target' : ''
                   } ${isDragging ? 'qa-dragging' : ''} ${showBefore ? 'qa-drop-before' : ''} ${
                     showAfter ? 'qa-drop-after' : ''
                   }`}
@@ -411,6 +419,7 @@ export const NavigationPane: React.FC<NavigationPaneProps> = ({
               currentLocation={currentLocation}
               refreshVersion={refreshVersion}
               showHiddenFiles={showHiddenFiles}
+              externalDropHoverPath={externalDropHoverPath}
               onNavigate={onNavigate}
               onOpenInNewTab={onOpenInNewTab}
               onDropPathsToFolder={onDropPathsToFolder}

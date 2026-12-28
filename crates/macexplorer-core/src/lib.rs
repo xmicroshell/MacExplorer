@@ -1,10 +1,12 @@
 pub mod fs_ops;
 pub mod inspect;
 pub mod models;
+pub mod updater;
 
 pub use fs_ops::*;
 pub use inspect::*;
 pub use models::*;
+pub use updater::*;
 
 #[cfg(test)]
 mod tests {
@@ -902,5 +904,57 @@ mod tests {
         assert!(terms.iter().any(|t| t.id == "tabby"));
         assert!(terms.iter().any(|t| t.id == "iterm2"));
     }
-}
 
+    #[test]
+    fn test_updater_semver_proxy_and_asset_matching() {
+        assert!(is_newer_version("0.1.0", "v0.1.1"));
+        assert!(is_newer_version("0.1.9", "0.2.0"));
+        assert!(is_newer_version("0.2.0-beta.1", "0.2.0"));
+        assert!(!is_newer_version("0.2.0", "v0.2.0"));
+        assert!(!is_newer_version("0.2.0", "0.1.9"));
+        assert!(!is_newer_version("0.2.0", "0.2.0-rc.1"));
+
+        let scutil_sample = "\
+<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7890
+  HTTPSProxy : 127.0.0.1
+}";
+        assert_eq!(
+            parse_macos_scutil_proxy(scutil_sample).as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+
+        let assets = vec![
+            ("SHA256SUMS.txt", "https://example.com/sums.txt", 256),
+            (
+                "MacExplorer_0.2.0_macos_universal.dmg",
+                "https://example.com/u.dmg",
+                8_200_000,
+            ),
+            (
+                "MacExplorer_0.2.0_macos_universal.app.zip",
+                "https://example.com/u.app.zip",
+                8_000_000,
+            ),
+            (
+                "MacExplorer_0.2.0_amd64.AppImage",
+                "https://example.com/l.AppImage",
+                70_000_000,
+            ),
+        ];
+
+        let mac_arm = select_compatible_asset(&assets, "macos", "aarch64", false).unwrap();
+        assert_eq!(mac_arm.0, "MacExplorer_0.2.0_macos_universal.app.zip");
+
+        let mac_x64 = select_compatible_asset(&assets, "macos", "x86_64", false).unwrap();
+        assert_eq!(mac_x64.0, "MacExplorer_0.2.0_macos_universal.app.zip");
+
+        let linux_x64 = select_compatible_asset(&assets, "linux", "x86_64", true).unwrap();
+        assert_eq!(linux_x64.0, "MacExplorer_0.2.0_amd64.AppImage");
+        assert!(select_compatible_asset(&assets, "linux", "aarch64", true).is_none());
+    }
+}

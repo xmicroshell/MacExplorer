@@ -78,6 +78,8 @@ flowchart LR
 | **Overwrites & Undo** | Overwriting a file cannot be undone to recover the previous version | **Reversible replacements**: Copy/Move replace and ZIP compress/extract support multi-step `⌘Z` / `⌘Y` Undo & Redo |
 | **Opening a Terminal** | Buried in secondary Services menu; tied to a single terminal | 1-click **Open in Terminal** at the current folder; defaults to macOS `Terminal.app` and auto-detects **iTerm2, Tabby, Warp, Ghostty, WezTerm, Alacritty, kitty** |
 | **IDE "Reveal" Integration** | Always opens stock Finder | Optional system default viewer mode routes **VS Code "Reveal in Finder"** directly to MacExplorer and highlights the file (with instant fallback when restored) |
+| **Native Inter-App Drag & Marquee** | Web-based tools often fail to drag files to native apps | Native **AppKit inter-app file drag-and-drop** (drag files out to OSS Browser, Slack, Chrome, Desktop, Finder, or drop files in) + crisp rubber-band marquee & permanent right/bottom blank gutters |
+| **Sorting & Auto-Updates** | Rigid folder sorting & manual update hunting | Switch anytime between **Folders on top (Separate)** and **Mixed sorting**; menu bar **`Check for Updates…`** auto-downloads & installs matching GitHub Releases with proxy/fallback guidance |
 | **Visual Skins & Languages** | Single fixed appearance | **9 configurable visual skins** + **follows OS language by default** (8 built-in languages) |
 
 ---

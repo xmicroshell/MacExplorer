@@ -345,3 +345,43 @@ pub struct TerminalAppInfo {
     pub is_default: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    /// "update_available" | "up_to_date" | "no_compatible_asset" | "no_release_yet" | "network_error"
+    pub status: String,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub release_name: Option<String>,
+    pub release_notes: Option<String>,
+    pub published_at: Option<String>,
+    pub html_url: String,
+    pub asset_name: Option<String>,
+    pub asset_download_url: Option<String>,
+    pub asset_size: Option<u64>,
+    pub sha256sums_url: Option<String>,
+    pub system_os: String,
+    pub system_arch: String,
+    /// "timeout" | "connection_failed" | "rate_limited" | "http_error" | "parse_error"
+    pub error_kind: Option<String>,
+    pub error_detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressPayload {
+    /// "downloading" | "verifying" | "extracting" | "installing" | "done" | "error"
+    pub stage: String,
+    pub percent: Option<f64>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInstallResult {
+    /// "relaunching" | "saved_to_downloads"
+    pub action: String,
+    pub installed_path: String,
+    pub version: String,
+}

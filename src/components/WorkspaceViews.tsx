@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { entryCacheKey, getRawFileUrl } from '../api/bridge';
 import type {
   ClipboardState,
@@ -54,6 +55,9 @@ interface WorkspaceViewsProps {
   onDropPathsToFolder: (paths: string[], destDir: string) => void;
   onRestoreTrash: (trashIds?: string[]) => void;
   onEmptyTrash: () => void;
+  useNativeDragOut?: boolean;
+  externalDropHoverPath?: string | null;
+  onStartNativeDrag?: (paths: string[]) => void;
 }
 
 const GALLERY_ZOOM_STORAGE_KEY = 'macexplorer_gallery_zoom_v1';
@@ -250,7 +254,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     let active = false;
 
     const onMove = (ev: MouseEvent) => {
-      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) {
         return;
       }
       active = true;
@@ -292,6 +296,22 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     window.addEventListener('mouseup', onUp);
   };
 
+  const renderMarqueeOverlay = () => {
+    if (!marquee || typeof document === 'undefined') return null;
+    return createPortal(
+      <div
+        className="marquee-rect"
+        style={{
+          left: marquee.x1,
+          top: marquee.y1,
+          width: Math.max(1, marquee.x2 - marquee.x1),
+          height: Math.max(1, marquee.y2 - marquee.y1),
+        }}
+      />,
+      document.body
+    );
+  };
+
   const isCutItem = (path: string) => Boolean(clipboard?.isCut && clipboard.paths.includes(path));
 
   const handleEntryClick = (e: React.MouseEvent, entry: FileEntry) => {
@@ -311,20 +331,80 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     }
   };
 
-  const bindDragSource = (entry: FileEntry) => ({
-    draggable: renamingPath !== entry.path,
-    onDragStart: (e: React.DragEvent) => {
-      const draggingPaths = selectedPaths.has(entry.path)
-        ? Array.from(selectedPaths)
-        : [entry.path];
-      e.dataTransfer.setData('application/x-macexplorer-paths', JSON.stringify(draggingPaths));
-      e.dataTransfer.effectAllowed = 'copyMove';
-    },
-  });
+  const isFolderDropTargetActive = (path: string) =>
+    dropHoverPath === path || props.externalDropHoverPath === path;
+
+  const bindDragSource = (entry: FileEntry) => {
+    if (renamingPath === entry.path) {
+      return { draggable: false };
+    }
+    if (props.useNativeDragOut) {
+      return {
+        draggable: false,
+        onDragStart: (e: React.DragEvent) => {
+          e.preventDefault();
+        },
+        onMouseDown: (e: React.MouseEvent) => {
+          if (e.button !== 0) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('input, button, .col-resizer')) return;
+
+          const startX = e.clientX;
+          const startY = e.clientY;
+          let cleaned = false;
+
+          const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+
+          const onMove = (ev: MouseEvent) => {
+            if ((ev.buttons & 1) === 0) {
+              cleanup();
+              return;
+            }
+            if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) {
+              return;
+            }
+            cleanup();
+            let draggingPaths: string[];
+            if (selectedPaths.has(entry.path)) {
+              draggingPaths = Array.from(selectedPaths);
+            } else {
+              draggingPaths = [entry.path];
+              props.onSetSelectedPaths(new Set([entry.path]));
+            }
+            props.onStartNativeDrag?.(draggingPaths);
+          };
+
+          const onUp = () => {
+            cleanup();
+          };
+
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        },
+      };
+    }
+
+    return {
+      draggable: true,
+      onDragStart: (e: React.DragEvent) => {
+        const draggingPaths = selectedPaths.has(entry.path)
+          ? Array.from(selectedPaths)
+          : [entry.path];
+        e.dataTransfer.setData('application/x-macexplorer-paths', JSON.stringify(draggingPaths));
+        e.dataTransfer.effectAllowed = 'copyMove';
+      },
+    };
+  };
 
   const bindFolderDropTarget = (entry: FileEntry) => {
     if (!entry.isDir || entry.isAppBundle) return {};
     return {
+      'data-drop-folder-path': entry.path,
       onDragOver: (e: React.DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
@@ -358,7 +438,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
         onContextMenu={props.onContextMenuBackground}
       >
         <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
-          <section className="group-section">
+          <section className="group-section" style={{ paddingRight: 32 }}>
             <div className="group-header" onClick={() => toggleGroup('home-qa')}>
               <span>{qaCollapsed ? '▸' : '▾'}</span>
               <span>{t.quickAccess}</span>
@@ -370,7 +450,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 {pinnedFolders.map((pf) => (
                   <div
                     key={pf.path}
-                    className="known-folder-card"
+                    data-drop-folder-path={pf.path}
+                    className={`known-folder-card ${
+                      isFolderDropTargetActive(pf.path) ? 'drop-target' : ''
+                    }`}
                     onClick={() => {
                       if (prefs.singleClickToOpen) props.onNavigate(pf.path);
                     }}
@@ -400,7 +483,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
             )}
           </section>
 
-          <section className="group-section">
+          <section className="group-section" style={{ paddingRight: 32 }}>
             <div className="group-header" onClick={() => toggleGroup('home-recent')}>
               <span>{recCollapsed ? '▸' : '▾'}</span>
               <span>{t.recentFiles}</span>
@@ -428,6 +511,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                         onClick={(e) => handleEntryClick(e, entry)}
                         onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
                         onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                        {...bindDragSource(entry)}
                       >
                         <td>
                           <div className="cell-name-inner">
@@ -447,7 +531,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               </table>
             )}
           </section>
+          <div className="workspace-blank-tail" />
         </div>
+        {renderMarqueeOverlay()}
       </main>
     );
   }
@@ -461,7 +547,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
         className={`main-canvas ${prefs.compactView ? 'explorer-compact' : ''}`}
         onContextMenu={props.onContextMenuBackground}
       >
-        <div className="workspace-scroll" ref={scrollContainerRef}>
+        <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
           <section className="group-section">
             <div className="group-header" onClick={() => toggleGroup('pc-folders')}>
               <span>{foldersCollapsed ? '▸' : '▾'}</span>
@@ -474,7 +560,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 {allKnownFolders.map((kf) => (
                   <div
                     key={kf.path}
-                    className="known-folder-card"
+                    data-drop-folder-path={kf.path}
+                    className={`known-folder-card ${
+                      isFolderDropTargetActive(kf.path) ? 'drop-target' : ''
+                    }`}
                     onClick={() => {
                       if (prefs.singleClickToOpen) props.onNavigate(kf.path);
                     }}
@@ -512,7 +601,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                   return (
                     <div
                       key={drv.mountPoint}
-                      className={`drive-tile ${selectedDrive === drv.mountPoint ? 'selected' : ''}`}
+                      data-drop-folder-path={drv.mountPoint}
+                      className={`drive-tile ${selectedDrive === drv.mountPoint ? 'selected' : ''} ${
+                        isFolderDropTargetActive(drv.mountPoint) ? 'drop-target' : ''
+                      }`}
                       onClick={() => {
                         setSelectedDrive(drv.mountPoint);
                         if (prefs.singleClickToOpen) props.onNavigate(drv.mountPoint);
@@ -543,7 +635,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               </div>
             )}
           </section>
+          <div className="workspace-blank-tail" />
         </div>
+        {renderMarqueeOverlay()}
       </main>
     );
   }
@@ -581,7 +675,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               display: 'grid',
               gridTemplateColumns: `repeat(auto-fill, minmax(${galleryZoom}px, 1fr))`,
               gap: gridGap,
-              padding: isUltraCompact ? 10 : 14,
+              padding: isUltraCompact ? '10px 32px 10px 10px' : '14px 32px 14px 14px',
             }}
           >
             {galleryImages.map((img) => {
@@ -598,10 +692,12 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                   onDoubleClick={(e) => handleEntryDoubleClick(e, img)}
                   onContextMenu={(e) => props.onContextMenuItem(e, img)}
                   title={img.name}
+                  {...bindDragSource(img)}
                 >
                   <img
                     src={getRawFileUrl(img.path, entryCacheKey(img, props.refreshVersion))}
                     alt={img.name}
+                    draggable={false}
                     style={{
                       width: '100%',
                       height: thumbHeight,
@@ -629,7 +725,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               );
             })}
           </div>
+          <div className="workspace-blank-tail" />
         </div>
+        {renderMarqueeOverlay()}
       </main>
     );
   }
@@ -680,46 +778,50 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               {t.recycleBinEmpty}
             </div>
           ) : (
-            <table className="details-table">
-              <thead className="details-thead">
-                <tr>
-                  <th className="details-th" style={{ width: '30%' }}>{t.colName}</th>
-                  <th className="details-th" style={{ width: '34%' }}>{t.colOriginalLocation}</th>
-                  <th className="details-th" style={{ width: '16%' }}>{t.colDateDeleted}</th>
-                  <th className="details-th" style={{ width: '12%' }}>{t.colType}</th>
-                  <th className="details-th col-size" style={{ width: '8%' }}>{t.colSize}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((entry) => {
-                  const selected = selectedPaths.has(entry.path);
-                  return (
-                    <tr
-                      key={entry.path}
-                      data-entry-path={entry.path}
-                      className={`details-row ${selected ? 'selected' : ''}`}
-                      onClick={(e) => handleEntryClick(e, entry)}
-                      onContextMenu={(e) => props.onContextMenuItem(e, entry)}
-                    >
-                      <td>
-                        <div className="cell-name-inner">
-                          <FileEntryIcon entry={entry} size={18} />
-                          <span>{entry.name}</span>
-                        </div>
-                      </td>
-                      <td className="mono-meta">{entry.originalPath || '—'}</td>
-                      <td className="mono-meta">{formatDateTime(entry.deletedAtMs)}</td>
-                      <td>{translateKind(entry.kind, prefs.language)}</td>
-                      <td className="mono-meta" style={{ textAlign: 'right' }}>
-                        {formatBytes(entry.size, entry.isDir)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="details-table-wrap">
+              <table className="details-table">
+                <thead className="details-thead">
+                  <tr>
+                    <th className="details-th" style={{ width: '30%' }}>{t.colName}</th>
+                    <th className="details-th" style={{ width: '34%' }}>{t.colOriginalLocation}</th>
+                    <th className="details-th" style={{ width: '16%' }}>{t.colDateDeleted}</th>
+                    <th className="details-th" style={{ width: '12%' }}>{t.colType}</th>
+                    <th className="details-th col-size" style={{ width: '8%' }}>{t.colSize}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map((entry) => {
+                    const selected = selectedPaths.has(entry.path);
+                    return (
+                      <tr
+                        key={entry.path}
+                        data-entry-path={entry.path}
+                        className={`details-row ${selected ? 'selected' : ''}`}
+                        onClick={(e) => handleEntryClick(e, entry)}
+                        onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                      >
+                        <td>
+                          <div className="cell-name-inner">
+                            <FileEntryIcon entry={entry} size={18} />
+                            <span>{entry.name}</span>
+                          </div>
+                        </td>
+                        <td className="mono-meta">{entry.originalPath || '—'}</td>
+                        <td className="mono-meta">{formatDateTime(entry.deletedAtMs)}</td>
+                        <td>{translateKind(entry.kind, prefs.language)}</td>
+                        <td className="mono-meta" style={{ textAlign: 'right' }}>
+                          {formatBytes(entry.size, entry.isDir)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
+          <div className="workspace-blank-tail" />
         </div>
+        {renderMarqueeOverlay()}
       </main>
     );
   }
@@ -745,100 +847,102 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   const renderItemsForView = (items: FileEntry[]) => {
     if (viewMode === 'details') {
       return (
-        <table className="details-table">
-          <thead className="details-thead">
-            <tr>
-              <th
-                className="details-th"
-                style={{ width: colWidths.name }}
-                onClick={() => props.onSetSort('name')}
-              >
-                {t.colName} {sortField === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'name')} />
-              </th>
-              <th
-                className="details-th"
-                style={{ width: colWidths.modified }}
-                onClick={() => props.onSetSort('modified')}
-              >
-                {t.colDateModified} {sortField === 'modified' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'modified')} />
-              </th>
-              <th
-                className="details-th"
-                style={{ width: colWidths.type }}
-                onClick={() => props.onSetSort('type')}
-              >
-                {t.colType} {sortField === 'type' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'type')} />
-              </th>
-              <th
-                className="details-th col-size"
-                style={{ width: colWidths.size }}
-                onClick={() => props.onSetSort('size')}
-              >
-                {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'size')} />
-              </th>
-              <th className="details-th" style={{ width: colWidths.permissions }}>
-                {isSearchActive ? t.colLocation : t.colPermissions}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((entry) => {
-              const selected = selectedPaths.has(entry.path);
-              const cut = isCutItem(entry.path);
-              const dropTarget = dropHoverPath === entry.path;
-              return (
-                <tr
-                  key={entry.path}
-                  data-entry-path={entry.path}
-                  className={`details-row ${selected ? 'selected' : ''} ${cut ? 'cut-dimmed' : ''} ${
-                    dropTarget ? 'drop-target' : ''
-                  } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
-                  onClick={(e) => handleEntryClick(e, entry)}
-                  onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
-                  onAuxClick={(e) => {
-                    if (e.button === 1 && entry.isDir && !entry.isAppBundle) {
-                      e.preventDefault();
-                      props.onOpenInNewTab(entry.path);
-                    }
-                  }}
-                  onContextMenu={(e) => props.onContextMenuItem(e, entry)}
-                  {...bindDragSource(entry)}
-                  {...bindFolderDropTarget(entry)}
+        <div className="details-table-wrap">
+          <table className="details-table">
+            <thead className="details-thead">
+              <tr>
+                <th
+                  className="details-th"
+                  style={{ width: colWidths.name }}
+                  onClick={() => props.onSetSort('name')}
                 >
-                  <td>
-                    <div className="cell-name-inner">
-                      {prefs.showCheckboxes && (
-                        <input
-                          type="checkbox"
-                          className="item-checkbox"
-                          checked={selected}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={() => props.onSelectItem(entry.path, true, false)}
-                        />
-                      )}
-                      <FileEntryIcon entry={entry} size={18} />
-                      {renderEntryLabel(entry)}
-                    </div>
-                  </td>
-                  <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
-                  <td style={{ color: 'var(--text-secondary)' }}>
-                    {translateKind(entry.kind, prefs.language)}
-                  </td>
-                  <td className="mono-meta" style={{ textAlign: 'right' }}>
-                    {formatBytes(entry.size, entry.isDir)}
-                  </td>
-                  <td className="mono-meta">
-                    {isSearchActive ? entry.parentPath : `${entry.permissions} (${entry.modeOctal})`}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                  {t.colName} {sortField === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'name')} />
+                </th>
+                <th
+                  className="details-th"
+                  style={{ width: colWidths.modified }}
+                  onClick={() => props.onSetSort('modified')}
+                >
+                  {t.colDateModified} {sortField === 'modified' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'modified')} />
+                </th>
+                <th
+                  className="details-th"
+                  style={{ width: colWidths.type }}
+                  onClick={() => props.onSetSort('type')}
+                >
+                  {t.colType} {sortField === 'type' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'type')} />
+                </th>
+                <th
+                  className="details-th col-size"
+                  style={{ width: colWidths.size }}
+                  onClick={() => props.onSetSort('size')}
+                >
+                  {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'size')} />
+                </th>
+                <th className="details-th" style={{ width: colWidths.permissions }}>
+                  {isSearchActive ? t.colLocation : t.colPermissions}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((entry) => {
+                const selected = selectedPaths.has(entry.path);
+                const cut = isCutItem(entry.path);
+                const dropTarget = isFolderDropTargetActive(entry.path);
+                return (
+                  <tr
+                    key={entry.path}
+                    data-entry-path={entry.path}
+                    className={`details-row ${selected ? 'selected' : ''} ${cut ? 'cut-dimmed' : ''} ${
+                      dropTarget ? 'drop-target' : ''
+                    } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
+                    onClick={(e) => handleEntryClick(e, entry)}
+                    onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+                    onAuxClick={(e) => {
+                      if (e.button === 1 && entry.isDir && !entry.isAppBundle) {
+                        e.preventDefault();
+                        props.onOpenInNewTab(entry.path);
+                      }
+                    }}
+                    onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                    {...bindDragSource(entry)}
+                    {...bindFolderDropTarget(entry)}
+                  >
+                    <td>
+                      <div className="cell-name-inner">
+                        {prefs.showCheckboxes && (
+                          <input
+                            type="checkbox"
+                            className="item-checkbox"
+                            checked={selected}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => props.onSelectItem(entry.path, true, false)}
+                          />
+                        )}
+                        <FileEntryIcon entry={entry} size={18} />
+                        {renderEntryLabel(entry)}
+                      </div>
+                    </td>
+                    <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
+                    <td style={{ color: 'var(--text-secondary)' }}>
+                      {translateKind(entry.kind, prefs.language)}
+                    </td>
+                    <td className="mono-meta" style={{ textAlign: 'right' }}>
+                      {formatBytes(entry.size, entry.isDir)}
+                    </td>
+                    <td className="mono-meta">
+                      {isSearchActive ? entry.parentPath : `${entry.permissions} (${entry.modeOctal})`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       );
     }
 
@@ -853,7 +957,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 data-entry-path={entry.path}
                 className={`content-row ${selected ? 'selected' : ''} ${
                   isCutItem(entry.path) ? 'cut-dimmed' : ''
-                } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
+                } ${isFolderDropTargetActive(entry.path) ? 'drop-target' : ''} ${
+                  flashRevealedPath === entry.path ? 'revealed-flash' : ''
+                }`}
                 onClick={(e) => handleEntryClick(e, entry)}
                 onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
                 onContextMenu={(e) => props.onContextMenuItem(e, entry)}
@@ -904,7 +1010,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 data-entry-path={entry.path}
                 className={`grid-card horizontal ${selected ? 'selected' : ''} ${
                   isCutItem(entry.path) ? 'cut-dimmed' : ''
-                } ${flashRevealedPath === entry.path ? 'revealed-flash' : ''}`}
+                } ${isFolderDropTargetActive(entry.path) ? 'drop-target' : ''} ${
+                  flashRevealedPath === entry.path ? 'revealed-flash' : ''
+                }`}
                 style={{ width: 230, height: 28, padding: '2px 8px' }}
                 onClick={(e) => handleEntryClick(e, entry)}
                 onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
@@ -946,7 +1054,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               data-entry-path={entry.path}
               className={`grid-card ${horizontal ? 'horizontal' : ''} ${selected ? 'selected' : ''} ${
                 isCutItem(entry.path) ? 'cut-dimmed' : ''
-              } ${dropHoverPath === entry.path ? 'drop-target' : ''} ${
+              } ${isFolderDropTargetActive(entry.path) ? 'drop-target' : ''} ${
                 flashRevealedPath === entry.path ? 'revealed-flash' : ''
               }`}
               onClick={(e) => handleEntryClick(e, entry)}
@@ -976,6 +1084,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                 <img
                   src={getRawFileUrl(entry.path, entryCacheKey(entry, props.refreshVersion))}
                   alt={entry.name}
+                  draggable={false}
                   className="card-thumb-img"
                   loading="lazy"
                 />
@@ -1005,7 +1114,15 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
 
   return (
     <main
-      className={`main-canvas ${prefs.compactView ? 'explorer-compact' : ''}`}
+      data-drop-canvas-dir={
+        !currentLocation.startsWith('explorer://') ? currentLocation : undefined
+      }
+      className={`main-canvas ${prefs.compactView ? 'explorer-compact' : ''} ${
+        !currentLocation.startsWith('explorer://') &&
+        props.externalDropHoverPath === currentLocation
+          ? 'canvas-drop-active'
+          : ''
+      }`}
       onContextMenu={props.onContextMenuBackground}
     >
       {isSearchActive && (
@@ -1020,36 +1137,32 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
             {isSearchActive ? t.noSearchMatches : t.folderIsEmpty}
           </div>
         ) : groupBy === 'none' ? (
-          renderItemsForView(entries)
+          <>
+            {renderItemsForView(entries)}
+            {viewMode !== 'list' && <div className="workspace-blank-tail" />}
+          </>
         ) : (
-          groups.map((grp) => {
-            const collapsed = Boolean(collapsedGroups[grp.key]);
-            return (
-              <section key={grp.key} className="group-section">
-                <div className="group-header" onClick={() => toggleGroup(grp.key)}>
-                  <span>{collapsed ? '▸' : '▾'}</span>
-                  <span>{grp.label}</span>
-                  <span className="group-count">({grp.items.length})</span>
-                  <div className="group-header-line" />
-                </div>
-                {!collapsed && renderItemsForView(grp.items)}
-              </section>
-            );
-          })
+          <>
+            {groups.map((grp) => {
+              const collapsed = Boolean(collapsedGroups[grp.key]);
+              return (
+                <section key={grp.key} className="group-section">
+                  <div className="group-header" onClick={() => toggleGroup(grp.key)}>
+                    <span>{collapsed ? '▸' : '▾'}</span>
+                    <span>{grp.label}</span>
+                    <span className="group-count">({grp.items.length})</span>
+                    <div className="group-header-line" />
+                  </div>
+                  {!collapsed && renderItemsForView(grp.items)}
+                </section>
+              );
+            })}
+            <div className="workspace-blank-tail" />
+          </>
         )}
       </div>
 
-      {marquee && (
-        <div
-          className="marquee-rect"
-          style={{
-            left: marquee.x1,
-            top: marquee.y1,
-            width: marquee.x2 - marquee.x1,
-            height: marquee.y2 - marquee.y1,
-          }}
-        />
-      )}
+      {renderMarqueeOverlay()}
     </main>
   );
 };

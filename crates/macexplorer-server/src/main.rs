@@ -450,6 +450,38 @@ fn dispatch_command(cmd: &str, payload: Value) -> Response {
             Err(e) => err_json(StatusCode::BAD_REQUEST, e),
         },
         "take_pending_reveal_paths" => ok_json(Vec::<Value>::new()),
+        "sync_menu_language" => ok_json(json!({ "ok": true })),
+        "open_external_url" => ok_json(json!({ "ok": true })),
+        "start_native_file_drag" => ok_json(json!({ "started": false })),
+        "quit_application" => ok_json(json!({ "ok": true })),
+        "check_github_update" => ok_json(core::check_github_update()),
+        "install_github_update" => {
+            let asset_name = payload
+                .get("assetName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("MacExplorer_update");
+            let asset_url = payload
+                .get("assetUrl")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let asset_size = payload.get("assetSize").and_then(|v| v.as_u64());
+            let sha256sums_url = payload.get("sha256sumsUrl").and_then(|v| v.as_str());
+            let target_version = payload
+                .get("targetVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            match core::download_and_install_update(
+                asset_name,
+                asset_url,
+                asset_size,
+                sha256sums_url,
+                target_version,
+                |_| {},
+            ) {
+                Ok(res) => ok_json(res),
+                Err(e) => err_json(StatusCode::BAD_REQUEST, e),
+            }
+        }
         _ => err_json(StatusCode::NOT_FOUND, format!("Unknown command: {}", cmd)),
     }
 }

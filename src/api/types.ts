@@ -317,6 +317,7 @@ export interface ExplorerPreferences {
   foldersBeforeFiles: boolean;
   singleClickToOpen: boolean;
   enterKeyOpens: boolean;
+  confirmBeforeCloseLastTab: boolean;
   classicContextMenuDefault: boolean;
   windowControlsStyle: 'macos' | 'windows';
   defaultStartPage: 'explorer://home' | 'explorer://this-pc';
@@ -371,3 +372,38 @@ export interface RevealBatch {
   selectInParent: boolean;
 }
 
+export interface UpdateCheckResult {
+  status:
+    | 'update_available'
+    | 'up_to_date'
+    | 'no_compatible_asset'
+    | 'no_release_yet'
+    | 'network_error';
+  currentVersion: string;
+  latestVersion?: string | null;
+  releaseName?: string | null;
+  releaseNotes?: string | null;
+  publishedAt?: string | null;
+  htmlUrl: string;
+  assetName?: string | null;
+  assetDownloadUrl?: string | null;
+  assetSize?: number | null;
+  sha256sumsUrl?: string | null;
+  systemOs: string;
+  systemArch: string;
+  errorKind?: string | null;
+  errorDetail?: string | null;
+}
+
+export interface UpdateProgressPayload {
+  stage: 'downloading' | 'verifying' | 'extracting' | 'installing' | 'done' | 'error';
+  percent?: number | null;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+}
+
+export interface UpdateInstallResult {
+  action: 'relaunching' | 'saved_to_downloads';
+  installedPath: string;
+  version: string;
+}

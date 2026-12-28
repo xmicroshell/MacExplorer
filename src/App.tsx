@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { explorerApi, isTauriRuntime } from './api/bridge';
 import type {
   BreadcrumbSegment,
@@ -24,6 +25,7 @@ import type {
   ViewMode,
 } from './api/types';
 import {
+  CloseLastTabConfirmModal,
   ConfirmActionModal,
   ConflictModal,
   ContextMenuState,
@@ -31,6 +33,7 @@ import {
   ExtractZipModal,
   PropertiesModal,
   UnifiedSettingsModal,
+  UpdateCenterModal,
 } from './components/ModalsAndMenus';
 import { NavigationPane } from './components/NavigationPane';
 import { RightInspectorPane } from './components/RightInspectorPane';
@@ -65,10 +68,23 @@ const DEFAULT_PREFS: ExplorerPreferences = {
   foldersBeforeFiles: true,
   singleClickToOpen: false,
   enterKeyOpens: true,
+  confirmBeforeCloseLastTab: true,
   classicContextMenuDefault: false,
   windowControlsStyle: 'macos',
   defaultStartPage: 'explorer://this-pc',
 };
+
+function normalizePosixPath(p: string): string {
+  return p.length > 1 ? p.replace(/\/+$/, '') : p;
+}
+
+function posixParentDir(p: string): string {
+  const norm = normalizePosixPath(p);
+  const idx = norm.lastIndexOf('/');
+  if (idx > 0) return norm.slice(0, idx);
+  if (idx === 0 && norm !== '/') return '/';
+  return '';
+}
 
 function loadInitialPrefs(): ExplorerPreferences {
   try {
@@ -211,6 +227,9 @@ export const App: React.FC = () => {
   } | null>(null);
   const [extractZipTarget, setExtractZipTarget] = useState<FileEntry | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [closeLastTabPromptOpen, setCloseLastTabPromptOpen] = useState(false);
+  const [externalDropHoverPath, setExternalDropHoverPath] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [addressEditTrigger, setAddressEditTrigger] = useState(0);
@@ -222,13 +241,20 @@ export const App: React.FC = () => {
   const undoBusyRef = useRef(false);
   const viewLoadSeqRef = useRef(0);
   const revealSeqRef = useRef(0);
+  const activeNativeDragRef = useRef<{ paths: string[]; endedAt: number | null } | null>(null);
   const pendingRevealRef = useRef<{
     dirPath: string;
     selectPaths: string[];
   } | null>(null);
 
   const isAnyModalOpen = Boolean(
-    settingsOpen || propertiesPath || pendingConflict || extractZipTarget || confirmDialog
+    settingsOpen ||
+      updateModalOpen ||
+      closeLastTabPromptOpen ||
+      propertiesPath ||
+      pendingConflict ||
+      extractZipTarget ||
+      confirmDialog
   );
 
   const showToast = useCallback((msg: string) => {
@@ -252,6 +278,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-skin', prefs.skin);
     document.documentElement.setAttribute('lang', prefs.language);
+    if (isTauriRuntime()) {
+      void explorerApi.syncMenuLanguage(prefs.language).catch(() => {});
+    }
   }, [prefs.skin, prefs.language]);
 
   useEffect(() => {
@@ -887,8 +916,30 @@ export const App: React.FC = () => {
     [prefs.defaultStartPage, overview?.knownFolders]
   );
 
+  const quitApplicationNow = useCallback(() => {
+    setCloseLastTabPromptOpen(false);
+    if (isTauriRuntime()) {
+      void explorerApi.quitApplication();
+    } else {
+      window.close();
+      showToast(
+        isChineseLanguage(prefs.language)
+          ? '当前为浏览器预览环境，原生桌面版将直接退出 MacExplorer'
+          : 'Browser preview cannot exit process; native desktop app quits here'
+      );
+    }
+  }, [prefs.language, showToast]);
+
   const handleCloseTab = useCallback(
     (id: string) => {
+      if (tabs.length <= 1) {
+        if (prefs.confirmBeforeCloseLastTab) {
+          setCloseLastTabPromptOpen(true);
+        } else {
+          quitApplicationNow();
+        }
+        return;
+      }
       setTabs((prev) => {
         if (prev.length <= 1) return prev;
         const idx = prev.findIndex((tabItem) => tabItem.id === id);
@@ -900,7 +951,7 @@ export const App: React.FC = () => {
         return filtered;
       });
     },
-    [activeTabId]
+    [tabs.length, prefs.confirmBeforeCloseLastTab, quitApplicationNow, activeTabId]
   );
 
   const handleDuplicateTab = useCallback(
@@ -1139,6 +1190,162 @@ export const App: React.FC = () => {
     },
     [loadActiveView, prefs.language, selectOnlyVisible, showToast]
   );
+
+  const isMacPlatform = useMemo(
+    () =>
+      overview?.os === 'macos' ||
+      (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)),
+    [overview?.os]
+  );
+
+  const nativeDragBridgeRef = useRef({
+    executeTransfer,
+    loadActiveView,
+    isMacPlatform,
+  });
+  nativeDragBridgeRef.current = {
+    executeTransfer,
+    loadActiveView,
+    isMacPlatform,
+  };
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    const cleanups: Array<() => void> = [];
+
+    const resolveDropTargetDir = (rawX: number, rawY: number): string | null => {
+      // On macOS, wry reports logical AppKit view points (1:1 with CSS viewport points).
+      // On Linux/Windows, physical pixels scale by devicePixelRatio.
+      const scale = nativeDragBridgeRef.current.isMacPlatform ? 1 : window.devicePixelRatio || 1;
+      const cssX = rawX / scale;
+      const cssY = rawY / scale;
+      const hit = document.elementFromPoint(cssX, cssY) as HTMLElement | null;
+      if (!hit) return null;
+      const folderEl = hit.closest('[data-drop-folder-path]') as HTMLElement | null;
+      if (folderEl) {
+        return folderEl.getAttribute('data-drop-folder-path');
+      }
+      const canvasEl = hit.closest('[data-drop-canvas-dir]') as HTMLElement | null;
+      if (canvasEl) {
+        return canvasEl.getAttribute('data-drop-canvas-dir');
+      }
+      return null;
+    };
+
+    const filterValidDropPaths = (candidatePaths: string[], targetDir: string): string[] => {
+      const normTarget = normalizePosixPath(targetDir);
+      return candidatePaths.filter((rawP) => {
+        const normP = normalizePosixPath(rawP);
+        if (!normP || normP === normTarget || normTarget.startsWith(`${normP}/`)) {
+          return false;
+        }
+        if (posixParentDir(normP) === normTarget) {
+          return false;
+        }
+        return true;
+      });
+    };
+
+    void (async () => {
+      try {
+        const unMenuUpdates = await listen('explorer://menu-check-updates', () => {
+          if (!disposed) {
+            setSettingsOpen(false);
+            setUpdateModalOpen(true);
+          }
+        });
+        if (disposed) unMenuUpdates();
+        else cleanups.push(unMenuUpdates);
+
+        const unMenuSettings = await listen('explorer://menu-open-settings', () => {
+          if (!disposed) {
+            setSettingsOpen(true);
+          }
+        });
+        if (disposed) unMenuSettings();
+        else cleanups.push(unMenuSettings);
+
+        const unDragEnd = await listen<{ operation?: number }>(
+          'explorer://native-drag-ended',
+          (ev) => {
+            if (disposed) return;
+            setExternalDropHoverPath(null);
+            const dragState = activeNativeDragRef.current;
+            if (dragState) {
+              dragState.endedAt = Date.now();
+            }
+            const opMask = Number(ev.payload?.operation || 0);
+            window.setTimeout(() => {
+              const current = activeNativeDragRef.current;
+              if (current && current.endedAt !== null) {
+                activeNativeDragRef.current = null;
+                // NSDragOperationMove (16) or NSDragOperationDelete (32) performed by external app / Trash
+                if ((opMask & (16 | 32)) !== 0) {
+                  void nativeDragBridgeRef.current.loadActiveView({ silentFallback: true });
+                }
+              }
+            }, 220);
+          }
+        );
+        if (disposed) unDragEnd();
+        else cleanups.push(unDragEnd);
+
+        const unWebviewDrop = await getCurrentWebview().onDragDropEvent((ev) => {
+          if (disposed) return;
+          const payload = ev.payload;
+          if (payload.type === 'enter' || payload.type === 'over') {
+            const targetDir = resolveDropTargetDir(payload.position.x, payload.position.y);
+            if (!targetDir) {
+              setExternalDropHoverPath(null);
+              return;
+            }
+            const internal = activeNativeDragRef.current;
+            if (internal && internal.paths.length > 0) {
+              const valid = filterValidDropPaths(internal.paths, targetDir);
+              setExternalDropHoverPath(valid.length > 0 ? targetDir : null);
+            } else {
+              setExternalDropHoverPath(targetDir);
+            }
+          } else if (payload.type === 'leave') {
+            setExternalDropHoverPath(null);
+          } else if (payload.type === 'drop') {
+            setExternalDropHoverPath(null);
+            const targetDir = resolveDropTargetDir(payload.position.x, payload.position.y);
+            const internal = activeNativeDragRef.current;
+            const isRecentInternal =
+              Boolean(internal?.paths.length) &&
+              (internal!.endedAt === null || Date.now() - internal!.endedAt < 1200);
+            activeNativeDragRef.current = null;
+
+            if (!targetDir || !payload.paths || payload.paths.length === 0) {
+              return;
+            }
+            const validPaths = filterValidDropPaths(payload.paths, targetDir);
+            if (validPaths.length === 0) {
+              return;
+            }
+            // Internal drags onto another folder Move (like Explorer); external drops from Finder/apps Copy safely
+            void nativeDragBridgeRef.current.executeTransfer(
+              validPaths,
+              targetDir,
+              isRecentInternal,
+              'ask'
+            );
+          }
+        });
+        if (disposed) unWebviewDrop();
+        else cleanups.push(unWebviewDrop);
+      } catch {
+        // ignore outside Tauri webview
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      cleanups.forEach((fn) => fn());
+    };
+  }, []);
 
   const handlePaste = useCallback(() => {
     if (!clipboard || clipboard.paths.length === 0 || activeTab.location.startsWith('explorer://')) {
@@ -2214,9 +2421,14 @@ export const App: React.FC = () => {
         handleNewTab();
         return;
       }
+      if (mod && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'w') {
         e.preventDefault();
-        if (tabs.length > 1) handleCloseTab(activeTab.id);
+        handleCloseTab(activeTab.id);
         return;
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
@@ -2527,6 +2739,7 @@ export const App: React.FC = () => {
           onSetGroupBy={setGroupBy}
           onUpdatePrefs={updatePrefs}
           onOpenSettingsModal={() => setSettingsOpen(true)}
+          onOpenCheckUpdatesModal={() => setUpdateModalOpen(true)}
         />
 
         {/* 4. Main Three-Pane Body */}
@@ -2542,6 +2755,7 @@ export const App: React.FC = () => {
                 showHiddenFiles={prefs.showHiddenFiles}
                 trashHasItems={trashCount > 0}
                 refreshVersion={viewRefreshVersion}
+                externalDropHoverPath={externalDropHoverPath}
                 onNavigate={navigateTo}
                 onOpenInNewTab={(loc) => handleNewTab(loc)}
                 onUnpinFolder={(path) => {
@@ -2576,6 +2790,15 @@ export const App: React.FC = () => {
             revealedFocus={revealedFocus}
             isSearchActive={Boolean(activeTab.searchQuery.trim())}
             searchQuery={activeTab.searchQuery}
+            useNativeDragOut={isTauriRuntime() && isMacPlatform}
+            externalDropHoverPath={externalDropHoverPath}
+            onStartNativeDrag={(paths) => {
+              if (!paths || paths.length === 0) return;
+              activeNativeDragRef.current = { paths, endedAt: null };
+              void explorerApi.startNativeFileDrag(paths).catch(() => {
+                activeNativeDragRef.current = null;
+              });
+            }}
             onSelectItem={handleSelectItem}
             onSetSelectedPaths={setSelectedPaths}
             onActivateItem={handleActivateItem}
@@ -2688,7 +2911,28 @@ export const App: React.FC = () => {
           onSelectSkin={handleSelectSkin}
           onUpdatePrefs={updatePrefs}
           onNotify={showToast}
+          onOpenCheckUpdates={() => {
+            setSettingsOpen(false);
+            setUpdateModalOpen(true);
+          }}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {updateModalOpen && (
+        <UpdateCenterModal
+          language={prefs.language}
+          onNotify={showToast}
+          onClose={() => setUpdateModalOpen(false)}
+        />
+      )}
+
+      {closeLastTabPromptOpen && (
+        <CloseLastTabConfirmModal
+          prefs={prefs}
+          onUpdatePrefs={updatePrefs}
+          onConfirmQuit={quitApplicationNow}
+          onCancel={() => setCloseLastTabPromptOpen(false)}
         />
       )}
 

@@ -73,6 +73,7 @@ interface TopChromeProps {
   onSetGroupBy: (g: GroupByField) => void;
   onUpdatePrefs: (patch: Partial<ExplorerPreferences>) => void;
   onOpenSettingsModal: () => void;
+  onOpenCheckUpdatesModal: () => void;
 }
 
 const VIEW_IDS: ViewMode[] = [
@@ -494,6 +495,9 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
                       <button
                         type="button"
                         className="crumb-btn"
+                        data-drop-folder-path={
+                          !seg.path.startsWith('explorer://') ? seg.path : undefined
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           props.onNavigate(seg.path);
@@ -1033,6 +1037,24 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
                         <CmdIcon name="sort" size={22} />
                         <span>{t.sort}</span>
                       </button>
+                      <div className="ribbon-stack">
+                        <button
+                          type="button"
+                          className={`ribbon-small-btn ${prefs.foldersBeforeFiles ? 'active' : ''}`}
+                          onClick={() => props.onUpdatePrefs({ foldersBeforeFiles: true })}
+                        >
+                          {prefs.foldersBeforeFiles ? '• ' : '  '}
+                          {t.sortFoldersSeparateDesc}
+                        </button>
+                        <button
+                          type="button"
+                          className={`ribbon-small-btn ${!prefs.foldersBeforeFiles ? 'active' : ''}`}
+                          onClick={() => props.onUpdatePrefs({ foldersBeforeFiles: false })}
+                        >
+                          {!prefs.foldersBeforeFiles ? '• ' : '  '}
+                          {t.sortFoldersMixedDesc}
+                        </button>
+                      </div>
                     </div>
                     <div className="ribbon-section-title">{t.grpCurrentView}</div>
                   </div>
@@ -1192,12 +1214,40 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
           <button
             type="button"
             className={`menu-item ${sortDir === 'desc' ? 'active' : ''}`}
-            onClick={() => {
+          onClick={() => {
               props.onSetSort(sortField, 'desc');
               setOpenDropdown(null);
             }}
           >
             <span>{sortDir === 'desc' ? `• ${t.descending}` : t.descending}</span>
+          </button>
+          <div className="menu-sep" />
+          <div style={{ padding: '4px 10px', fontSize: 11, color: 'var(--text-muted)' }}>
+            {t.sortFolderFileHeader}
+          </div>
+          <button
+            type="button"
+            className={`menu-item ${prefs.foldersBeforeFiles ? 'active' : ''}`}
+            onClick={() => {
+              props.onUpdatePrefs({ foldersBeforeFiles: true });
+              setOpenDropdown(null);
+            }}
+          >
+            <span>
+              {prefs.foldersBeforeFiles ? `• ${t.sortFoldersSeparate}` : t.sortFoldersSeparate}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`menu-item ${!prefs.foldersBeforeFiles ? 'active' : ''}`}
+            onClick={() => {
+              props.onUpdatePrefs({ foldersBeforeFiles: false });
+              setOpenDropdown(null);
+            }}
+          >
+            <span>
+              {!prefs.foldersBeforeFiles ? `• ${t.sortFoldersMixed}` : t.sortFoldersMixed}
+            </span>
           </button>
           <div className="menu-sep" />
           <div style={{ padding: '4px 10px', fontSize: 11, color: 'var(--text-muted)' }}>
@@ -1436,6 +1486,16 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
             }}
           >
             <span>{t.optionsMenu}</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              setOpenDropdown(null);
+              props.onOpenCheckUpdatesModal();
+            }}
+          >
+            <span>↻ {t.checkForUpdatesMenu}</span>
           </button>
         </div>
       )}

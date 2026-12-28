@@ -3,13 +3,16 @@ use macexplorer_core::{
     DefaultFileViewerStatus, DirectoryListing, DriveInfo, ExtractZipResult, FileChecksums,
     FileEntry, FilePreview, ItemProperties, RedoCopyBatchResult, SearchQuery, SubfolderItem,
     SystemOverview, TerminalAppInfo, TransferResult, TransferredPair, TrashResult,
-    UndoCopyBatchResult, UndoTargetSnapshot,
+    UndoCopyBatchResult, UndoTargetSnapshot, UpdateCheckResult, UpdateInstallResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID},
+    AppHandle, Emitter, Manager, State, Wry,
+};
 
 #[tauri::command]
 fn get_system_overview() -> SystemOverview {
@@ -501,10 +504,546 @@ mod macos_ae {
     }
 }
 
+#[derive(Default)]
+struct MenuLocaleState {
+    check_updates_app: Mutex<Option<MenuItem<Wry>>>,
+    open_settings_app: Mutex<Option<MenuItem<Wry>>>,
+    check_updates_help: Mutex<Option<MenuItem<Wry>>>,
+    open_releases_help: Mutex<Option<MenuItem<Wry>>>,
+}
+
+fn localized_menu_labels(lang: &str) -> (&'static str, &'static str, &'static str) {
+    match lang {
+        "zh-CN" => ("检查更新…", "设置…", "前往 GitHub Releases 下载页…"),
+        "zh-TW" => ("檢查更新…", "設定…", "前往 GitHub Releases 下載頁…"),
+        "ja-JP" => (
+            "アップデートを確認…",
+            "設定…",
+            "GitHub Releases ページを開く…",
+        ),
+        "ko-KR" => ("업데이트 확인…", "설정…", "GitHub Releases 페이지 열기…"),
+        "de-DE" => (
+            "Nach Updates suchen…",
+            "Einstellungen…",
+            "GitHub Releases öffnen…",
+        ),
+        "fr-FR" => (
+            "Rechercher des mises à jour…",
+            "Paramètres…",
+            "Ouvrir GitHub Releases…",
+        ),
+        "es-ES" => (
+            "Buscar actualizaciones…",
+            "Configuración…",
+            "Abrir GitHub Releases…",
+        ),
+        _ => (
+            "Check for Updates…",
+            "Settings…",
+            "Open GitHub Releases Page…",
+        ),
+    }
+}
+
+#[tauri::command]
+fn sync_menu_language(state: State<'_, MenuLocaleState>, language: String) -> Result<Value, String> {
+    let (chk_label, settings_label, rel_label) = localized_menu_labels(&language);
+    if let Ok(guard) = state.check_updates_app.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(chk_label);
+        }
+    }
+    if let Ok(guard) = state.open_settings_app.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(settings_label);
+        }
+    }
+    if let Ok(guard) = state.check_updates_help.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(chk_label);
+        }
+    }
+    if let Ok(guard) = state.open_releases_help.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(rel_label);
+        }
+    }
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<Value, String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("Only http/https URLs are supported".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    std::process::Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+async fn check_github_update() -> Result<UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(core::check_github_update)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn install_github_update(
+    app: AppHandle,
+    asset_name: String,
+    asset_url: String,
+    asset_size: Option<u64>,
+    sha256sums_url: Option<String>,
+    target_version: String,
+) -> Result<UpdateInstallResult, String> {
+    let app_for_progress = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        core::download_and_install_update(
+            &asset_name,
+            &asset_url,
+            asset_size,
+            sha256sums_url.as_deref(),
+            &target_version,
+            |prog| {
+                let _ = app_for_progress.emit("explorer://update-progress", &prog);
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if res.action == "relaunching" {
+        let app_for_exit = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(650));
+            app_for_exit.exit(0);
+        });
+    }
+
+    Ok(res)
+}
+
+#[tauri::command]
+fn start_native_file_drag(app: AppHandle, paths: Vec<String>) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(win) = app.get_webview_window("main") else {
+            return Err("Main window not found".to_string());
+        };
+        macos_drag::begin_file_drag(app, &win, paths)?;
+        return Ok(json!({ "started": true }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, paths);
+        Ok(json!({ "started": false }))
+    }
+}
+
+#[tauri::command]
+fn quit_application(app: AppHandle) -> Result<Value, String> {
+    app.exit(0);
+    Ok(json!({ "ok": true }))
+}
+
+#[cfg(target_os = "macos")]
+mod macos_drag {
+    use super::core;
+    use objc2::{
+        define_class, msg_send,
+        rc::Retained,
+        runtime::{NSObject, NSObjectProtocol, ProtocolObject},
+        AllocAnyThread, DeclaredClass, MainThreadMarker, MainThreadOnly,
+    };
+    use objc2_app_kit::{
+        NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource,
+        NSEvent, NSEventType, NSView, NSWorkspace,
+    };
+    use objc2_foundation::{NSArray, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL};
+    use serde_json::json;
+    use std::cell::{Cell, RefCell};
+    use std::sync::OnceLock;
+    use tauri::{AppHandle, Emitter, WebviewWindow};
+
+    static DRAG_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    thread_local! {
+        static ACTIVE_DRAG_SOURCE: RefCell<Option<Retained<DraggingSource>>> = const { RefCell::new(None) };
+    }
+
+    pub struct DragSourceIvars {
+        view_ptr: Cell<*mut NSView>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MacExplorerDraggingSource"]
+        #[ivars = DragSourceIvars]
+        pub struct DraggingSource;
+
+        unsafe impl NSObjectProtocol for DraggingSource {}
+
+        #[allow(non_snake_case)]
+        unsafe impl NSDraggingSource for DraggingSource {
+            #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+            fn draggingSession_sourceOperationMaskForDraggingContext(
+                &self,
+                _session: &NSDraggingSession,
+                context: NSDraggingContext,
+            ) -> NSDragOperation {
+                if context == NSDraggingContext::OutsideApplication {
+                    NSDragOperation::Copy
+                        | NSDragOperation::Link
+                        | NSDragOperation::Generic
+                        | NSDragOperation::Move
+                        | NSDragOperation::Delete
+                } else {
+                    NSDragOperation::Copy | NSDragOperation::Move
+                }
+            }
+
+            #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+            fn draggingSession_endedAtPoint_operation(
+                &self,
+                _session: &NSDraggingSession,
+                _screen_point: NSPoint,
+                operation: NSDragOperation,
+            ) {
+                let raw_view = self.ivars().view_ptr.get();
+                if !raw_view.is_null() {
+                    unsafe {
+                        let ns_view = &*raw_view;
+                        if let Some(ns_win) = ns_view.window() {
+                            let loc = ns_win.mouseLocationOutsideOfEventStream();
+                            if let Some(up_ev) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                                NSEventType::LeftMouseUp,
+                                loc,
+                                NSEvent::modifierFlags_class(),
+                                NSProcessInfo::processInfo().systemUptime(),
+                                ns_win.windowNumber(),
+                                None,
+                                0,
+                                0,
+                                0.0,
+                            ) {
+                                ns_view.mouseUp(&up_ev);
+                            }
+                        }
+                    }
+                }
+                if let Some(app) = DRAG_APP_HANDLE.get() {
+                    let _ = app.emit(
+                        "explorer://native-drag-ended",
+                        json!({ "operation": operation.0 }),
+                    );
+                }
+            }
+        }
+    );
+
+    impl DraggingSource {
+        fn new(mtm: MainThreadMarker, view_ptr: *mut NSView) -> Retained<Self> {
+            let obj = mtm
+                .alloc::<DraggingSource>()
+                .set_ivars(DragSourceIvars {
+                    view_ptr: Cell::new(view_ptr),
+                });
+            unsafe { msg_send![super(obj), init] }
+        }
+    }
+
+    pub fn begin_file_drag(
+        app: AppHandle,
+        win: &WebviewWindow,
+        raw_paths: Vec<String>,
+    ) -> Result<(), String> {
+        let _ = DRAG_APP_HANDLE.set(app);
+        let mut resolved_paths = Vec::new();
+        for raw in raw_paths {
+            let p = core::resolve_input_path(&raw);
+            if p.exists() || p.symlink_metadata().is_ok() {
+                resolved_paths.push(p.to_string_lossy().to_string());
+            }
+        }
+        if resolved_paths.is_empty() {
+            return Err("No valid files to drag".to_string());
+        }
+
+        win.with_webview(move |wv| {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            unsafe {
+                // Only initiate AppKit drag session if left mouse button is currently pressed
+                if (NSEvent::pressedMouseButtons() & 1) == 0 {
+                    return;
+                }
+                let view_ptr = wv.inner() as *mut NSView;
+                if view_ptr.is_null() {
+                    return;
+                }
+                let ns_view = &*view_ptr;
+                let Some(ns_window) = ns_view.window() else {
+                    return;
+                };
+
+                let mouse_in_win = ns_window.mouseLocationOutsideOfEventStream();
+                let pt_in_view = ns_view.convertPoint_fromView(mouse_in_win, None);
+                let workspace = NSWorkspace::sharedWorkspace();
+
+                let mut drag_items: Vec<Retained<NSDraggingItem>> =
+                    Vec::with_capacity(resolved_paths.len());
+
+                for (idx, path_str) in resolved_paths.iter().enumerate() {
+                    let ns_path = NSString::from_str(path_str);
+                    let file_url = NSURL::fileURLWithPath(&ns_path);
+                    let writer = ProtocolObject::from_ref(&*file_url);
+                    let item =
+                        NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), writer);
+
+                    let icon = workspace.iconForFile(&ns_path);
+                    let icon_size = NSSize::new(36.0, 36.0);
+                    icon.setSize(icon_size);
+
+                    let stack_offset = (idx.min(4) as f64) * 4.0;
+                    let frame = NSRect::new(
+                        NSPoint::new(
+                            pt_in_view.x - 18.0 + stack_offset,
+                            pt_in_view.y - 18.0 + stack_offset,
+                        ),
+                        icon_size,
+                    );
+                    item.setDraggingFrame_contents(frame, Some(&*icon));
+                    drag_items.push(item);
+                }
+
+                if drag_items.is_empty() {
+                    return;
+                }
+
+                let Some(drag_event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                    NSEventType::LeftMouseDragged,
+                    mouse_in_win,
+                    NSEvent::modifierFlags_class(),
+                    NSProcessInfo::processInfo().systemUptime(),
+                    ns_window.windowNumber(),
+                    None,
+                    0,
+                    1,
+                    1.0,
+                ) else {
+                    return;
+                };
+
+                let items_array = NSArray::from_retained_slice(&drag_items);
+                let source = DraggingSource::new(mtm, view_ptr);
+                let source_proto = ProtocolObject::from_ref(&*source);
+
+                ACTIVE_DRAG_SOURCE.with(|slot| {
+                    *slot.borrow_mut() = Some(source.clone());
+                });
+
+                let _session = ns_view.beginDraggingSessionWithItems_event_source(
+                    &items_array,
+                    &drag_event,
+                    source_proto,
+                );
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
+fn build_native_app_menu(app_handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let pkg_info = app_handle.package_info();
+    let config = app_handle.config();
+    let about_metadata = AboutMetadata {
+        name: Some(pkg_info.name.clone()),
+        version: Some(pkg_info.version.to_string()),
+        copyright: config.bundle.copyright.clone(),
+        authors: config.bundle.publisher.clone().map(|p| vec![p]),
+        ..Default::default()
+    };
+
+    let check_updates_app = MenuItem::with_id(
+        app_handle,
+        "menu_check_updates_app",
+        "检查更新… (Check for Updates…)",
+        true,
+        None::<&str>,
+    )?;
+    let open_settings_app = MenuItem::with_id(
+        app_handle,
+        "menu_open_settings",
+        "设置… (Settings…)",
+        true,
+        Some("CmdOrCtrl+,"),
+    )?;
+    let check_updates_help = MenuItem::with_id(
+        app_handle,
+        "menu_check_updates_help",
+        "检查更新… (Check for Updates…)",
+        true,
+        None::<&str>,
+    )?;
+    let open_releases_help = MenuItem::with_id(
+        app_handle,
+        "menu_open_github_releases",
+        "前往 GitHub Releases 下载页…",
+        true,
+        None::<&str>,
+    )?;
+
+    if let Some(menu_state) = app_handle.try_state::<MenuLocaleState>() {
+        if let Ok(mut g) = menu_state.check_updates_app.lock() {
+            *g = Some(check_updates_app.clone());
+        }
+        if let Ok(mut g) = menu_state.open_settings_app.lock() {
+            *g = Some(open_settings_app.clone());
+        }
+        if let Ok(mut g) = menu_state.check_updates_help.lock() {
+            *g = Some(check_updates_help.clone());
+        }
+        if let Ok(mut g) = menu_state.open_releases_help.lock() {
+            *g = Some(open_releases_help.clone());
+        }
+    }
+
+    let window_menu = Submenu::with_id_and_items(
+        app_handle,
+        WINDOW_SUBMENU_ID,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app_handle, None)?,
+            &PredefinedMenuItem::maximize(app_handle, None)?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::separator(app_handle)?,
+            &PredefinedMenuItem::close_window(app_handle, None)?,
+        ],
+    )?;
+
+    let help_menu = Submenu::with_id_and_items(
+        app_handle,
+        HELP_SUBMENU_ID,
+        "Help",
+        true,
+        &[
+            #[cfg(not(target_os = "macos"))]
+            &PredefinedMenuItem::about(app_handle, None, Some(about_metadata.clone()))?,
+            &check_updates_help,
+            &PredefinedMenuItem::separator(app_handle)?,
+            &open_releases_help,
+        ],
+    )?;
+
+    Menu::with_items(
+        app_handle,
+        &[
+            #[cfg(target_os = "macos")]
+            &Submenu::with_items(
+                app_handle,
+                pkg_info.name.clone(),
+                true,
+                &[
+                    &PredefinedMenuItem::about(app_handle, None, Some(about_metadata))?,
+                    &check_updates_app,
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &open_settings_app,
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &PredefinedMenuItem::services(app_handle, None)?,
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &PredefinedMenuItem::hide(app_handle, None)?,
+                    &PredefinedMenuItem::hide_others(app_handle, None)?,
+                    &PredefinedMenuItem::show_all(app_handle, None)?,
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &PredefinedMenuItem::quit(app_handle, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app_handle,
+                "File",
+                true,
+                &[
+                    #[cfg(not(target_os = "macos"))]
+                    &check_updates_app,
+                    #[cfg(not(target_os = "macos"))]
+                    &open_settings_app,
+                    #[cfg(not(target_os = "macos"))]
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &PredefinedMenuItem::close_window(app_handle, None)?,
+                    #[cfg(not(target_os = "macos"))]
+                    &PredefinedMenuItem::quit(app_handle, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app_handle,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(app_handle, None)?,
+                    &PredefinedMenuItem::redo(app_handle, None)?,
+                    &PredefinedMenuItem::separator(app_handle)?,
+                    &PredefinedMenuItem::cut(app_handle, None)?,
+                    &PredefinedMenuItem::copy(app_handle, None)?,
+                    &PredefinedMenuItem::paste(app_handle, None)?,
+                    &PredefinedMenuItem::select_all(app_handle, None)?,
+                ],
+            )?,
+            #[cfg(target_os = "macos")]
+            &Submenu::with_items(
+                app_handle,
+                "View",
+                true,
+                &[&PredefinedMenuItem::fullscreen(app_handle, None)?],
+            )?,
+            &window_menu,
+            &help_menu,
+        ],
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(RevealState::default())
+        .manage(MenuLocaleState::default())
+        .menu(build_native_app_menu)
+        .on_menu_event(|app_handle, event| {
+            let id = event.id().as_ref();
+            match id {
+                "menu_check_updates_app" | "menu_check_updates_help" => {
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.unminimize();
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                    let _ = app_handle.emit("explorer://menu-check-updates", ());
+                }
+                "menu_open_settings" => {
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.unminimize();
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                    let _ = app_handle.emit("explorer://menu-open-settings", ());
+                }
+                "menu_open_github_releases" => {
+                    let _ = open_external_url(core::GITHUB_RELEASES_HTML.to_string());
+                }
+                _ => {}
+            }
+        })
         .setup(|app| {
             #[cfg(target_os = "macos")]
             macos_ae::register_reveal_apple_events(app.handle().clone());
@@ -571,6 +1110,12 @@ pub fn run() {
             set_default_file_viewer,
             get_default_file_viewer_status,
             take_pending_reveal_paths,
+            sync_menu_language,
+            open_external_url,
+            check_github_update,
+            install_github_update,
+            start_native_file_drag,
+            quit_application,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MacExplorer Tauri application");
@@ -594,3 +1139,4 @@ pub fn run() {
         let _ = (app_handle, event);
     });
 }
+
