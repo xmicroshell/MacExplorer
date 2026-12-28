@@ -2,6 +2,11 @@
    MacExplorer Core Windows 10/11 File Explorer Structural Layout
    ========================================================================== */
 
+:root {
+  --canvas-gutter-left: clamp(36px, 3.6vw, 48px);
+  --canvas-gutter-right: clamp(52px, 5.2vw, 72px);
+}
+
 *,
 *::before,
 *::after {
@@ -860,7 +865,7 @@ body,
 /* ---------- Details Table View ---------- */
 .details-table-wrap {
   width: 100%;
-  padding: 0 32px 0 8px;
+  padding: 0 var(--canvas-gutter-right) 0 var(--canvas-gutter-left);
 }
 
 .workspace-blank-tail {
@@ -901,6 +906,9 @@ body,
   text-overflow: ellipsis;
   user-select: none;
   -webkit-user-select: none;
+}
+.details-th:last-child {
+  border-right: none;
 }
 .details-th:hover {
   background: var(--row-hover);
@@ -1021,7 +1029,14 @@ body,
 
 /* ---------- Collapsible Section / Group Headers ---------- */
 .group-section {
-  padding: 4px 12px 10px;
+  padding: 4px var(--canvas-gutter-right) 10px var(--canvas-gutter-left);
+}
+.group-section .details-table-wrap,
+.group-section .icons-grid,
+.group-section .content-view-list,
+.group-section .list-columns-flow {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .group-header {
@@ -1048,7 +1063,7 @@ body,
 /* ---------- Icon / Tile / List / Content Views ---------- */
 .icons-grid {
   display: grid;
-  padding: 12px 32px 12px 12px;
+  padding: 12px var(--canvas-gutter-right) 12px var(--canvas-gutter-left);
   gap: 8px;
 }
 .icons-grid.extra-large-icons {
@@ -1074,7 +1089,7 @@ body,
   align-content: flex-start;
   height: calc(100% - 36px);
   max-height: 100%;
-  padding: 10px 32px 24px 12px;
+  padding: 10px var(--canvas-gutter-right) 24px var(--canvas-gutter-left);
   gap: 3px 16px;
   overflow-x: auto;
 }
@@ -1142,7 +1157,7 @@ body,
 .content-view-list {
   display: flex;
   flex-direction: column;
-  padding: 6px 32px 8px 12px;
+  padding: 6px var(--canvas-gutter-right) 8px var(--canvas-gutter-left);
 }
 .content-row {
   display: flex;

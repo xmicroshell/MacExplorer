@@ -245,6 +245,10 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
       return;
     }
 
+    if (document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur();
+    }
+
     if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
       props.onSetSelectedPaths(new Set());
     }
@@ -316,6 +320,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
 
   const handleEntryClick = (e: React.MouseEvent, entry: FileEntry) => {
     e.stopPropagation();
+    if (document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur();
+    }
     const multi = e.ctrlKey || e.metaKey;
     const range = e.shiftKey;
     props.onSelectItem(entry.path, multi, range);
@@ -438,7 +445,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
         onContextMenu={props.onContextMenuBackground}
       >
         <div className="workspace-scroll" ref={scrollContainerRef} onMouseDown={handleCanvasMouseDown}>
-          <section className="group-section" style={{ paddingRight: 32 }}>
+          <section className="group-section">
             <div className="group-header" onClick={() => toggleGroup('home-qa')}>
               <span>{qaCollapsed ? '▸' : '▾'}</span>
               <span>{t.quickAccess}</span>
@@ -483,7 +490,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
             )}
           </section>
 
-          <section className="group-section" style={{ paddingRight: 32 }}>
+          <section className="group-section">
             <div className="group-header" onClick={() => toggleGroup('home-recent')}>
               <span>{recCollapsed ? '▸' : '▾'}</span>
               <span>{t.recentFiles}</span>
@@ -675,7 +682,9 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               display: 'grid',
               gridTemplateColumns: `repeat(auto-fill, minmax(${galleryZoom}px, 1fr))`,
               gap: gridGap,
-              padding: isUltraCompact ? '10px 32px 10px 10px' : '14px 32px 14px 14px',
+              padding: isUltraCompact
+                ? '10px var(--canvas-gutter-right) 10px var(--canvas-gutter-left)'
+                : '14px var(--canvas-gutter-right) 14px var(--canvas-gutter-left)',
             }}
           >
             {galleryImages.map((img) => {

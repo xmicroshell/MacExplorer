@@ -32,6 +32,7 @@ import {
   ExplorerContextMenu,
   ExtractZipModal,
   PropertiesModal,
+  QuickLookModal,
   UnifiedSettingsModal,
   UpdateCenterModal,
 } from './components/ModalsAndMenus';
@@ -229,6 +230,7 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [closeLastTabPromptOpen, setCloseLastTabPromptOpen] = useState(false);
+  const [quickLookModalOpen, setQuickLookModalOpen] = useState(false);
   const [externalDropHoverPath, setExternalDropHoverPath] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -251,6 +253,7 @@ export const App: React.FC = () => {
     settingsOpen ||
       updateModalOpen ||
       closeLastTabPromptOpen ||
+      quickLookModalOpen ||
       propertiesPath ||
       pendingConflict ||
       extractZipTarget ||
@@ -1198,15 +1201,60 @@ export const App: React.FC = () => {
     [overview?.os]
   );
 
+  const stepSelectionByDelta = useCallback(
+    (delta: -1 | 1, scrollIntoView = false) => {
+      if (visibleEntries.length === 0) return;
+      const list = visibleEntries.map((i) => i.path);
+      const anchor =
+        (lastAnchorPath && list.includes(lastAnchorPath) ? lastAnchorPath : null) ||
+        visibleSelectedPaths[0] ||
+        null;
+      const cur = anchor ? list.indexOf(anchor) : -1;
+      const nextIdx =
+        delta > 0
+          ? Math.min(list.length - 1, cur + 1)
+          : Math.max(0, cur <= 0 ? 0 : cur - 1);
+      const nextPath = list[nextIdx];
+      setLastAnchorPath(nextPath);
+      setSelectedPaths(new Set([nextPath]));
+      if (scrollIntoView) {
+        setRevealedFocus({ path: nextPath, seq: ++revealSeqRef.current });
+      }
+    },
+    [visibleEntries, lastAnchorPath, visibleSelectedPaths]
+  );
+
+  const handleQuickLook = useCallback(async () => {
+    if (visibleSelectedPaths.length === 0) return;
+    if (isTauriRuntime()) {
+      try {
+        const res = await explorerApi.toggleQuickLook(visibleSelectedPaths);
+        if (res.supported) {
+          return;
+        }
+      } catch {
+        // fall through to in-app Quick Look modal
+      }
+    }
+    setQuickLookModalOpen((prev) => !prev);
+  }, [visibleSelectedPaths]);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || !isMacPlatform) return;
+    void explorerApi.syncQuickLook(visibleSelectedPaths).catch(() => {});
+  }, [visibleSelectedPaths, isMacPlatform]);
+
   const nativeDragBridgeRef = useRef({
     executeTransfer,
     loadActiveView,
     isMacPlatform,
+    stepSelectionByDelta,
   });
   nativeDragBridgeRef.current = {
     executeTransfer,
     loadActiveView,
     isMacPlatform,
+    stepSelectionByDelta,
   };
 
   useEffect(() => {
@@ -1265,6 +1313,18 @@ export const App: React.FC = () => {
         });
         if (disposed) unMenuSettings();
         else cleanups.push(unMenuSettings);
+
+        const unQuickLookStep = await listen<{ delta?: number }>(
+          'explorer://quicklook-step',
+          (ev) => {
+            if (!disposed) {
+              const d = Number(ev.payload?.delta || 0) >= 0 ? 1 : -1;
+              nativeDragBridgeRef.current.stepSelectionByDelta(d, true);
+            }
+          }
+        );
+        if (disposed) unQuickLookStep();
+        else cleanups.push(unQuickLookStep);
 
         const unDragEnd = await listen<{ operation?: number }>(
           'explorer://native-drag-ended',
@@ -2515,6 +2575,14 @@ export const App: React.FC = () => {
         void handleDelete(e.shiftKey || activeTab.location === 'explorer://trash');
         return;
       }
+      if ((e.key === ' ' || e.code === 'Space') && !mod && !e.altKey) {
+        if (visibleSelectedPaths.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleQuickLook();
+        }
+        return;
+      }
       if (e.key === 'Enter' && selectedEntries.length === 1) {
         e.preventDefault();
         if (prefs.enterKeyOpens) {
@@ -2527,15 +2595,7 @@ export const App: React.FC = () => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         if (visibleEntries.length === 0) return;
         e.preventDefault();
-        const list = visibleEntries.map((i) => i.path);
-        const cur = lastAnchorPath ? list.indexOf(lastAnchorPath) : -1;
-        const nextIdx =
-          e.key === 'ArrowDown'
-            ? Math.min(list.length - 1, cur + 1)
-            : Math.max(0, cur <= 0 ? 0 : cur - 1);
-        const p = list[nextIdx];
-        setLastAnchorPath(p);
-        setSelectedPaths(new Set([p]));
+        stepSelectionByDelta(e.key === 'ArrowDown' ? 1 : -1, true);
       }
     };
 
@@ -2547,7 +2607,6 @@ export const App: React.FC = () => {
     visibleSelectedPaths,
     selectedEntries,
     visibleEntries,
-    lastAnchorPath,
     activeTab,
     tabs.length,
     prefs.enterKeyOpens,
@@ -2567,6 +2626,8 @@ export const App: React.FC = () => {
     handleUp,
     handleDelete,
     handleActivateItem,
+    handleQuickLook,
+    stepSelectionByDelta,
     updatePrefs,
   ]);
 
@@ -2936,6 +2997,17 @@ export const App: React.FC = () => {
         />
       )}
 
+      {quickLookModalOpen && selectedEntries.length > 0 && (
+        <QuickLookModal
+          language={prefs.language}
+          entry={selectedEntries[0]}
+          refreshVersion={viewRefreshVersion}
+          onStepSelection={(d) => stepSelectionByDelta(d, true)}
+          onOpenItem={handleActivateItem}
+          onClose={() => setQuickLookModalOpen(false)}
+        />
+      )}
+
       {ctxMenu && (
         <ExplorerContextMenu
           language={prefs.language}
@@ -2952,6 +3024,7 @@ export const App: React.FC = () => {
           isSpecialRoute={activeTab.location.startsWith('explorer://')}
           onClose={() => setCtxMenu(null)}
           onOpenItem={handleActivateItem}
+          onQuickLook={handleQuickLook}
           onOpenInNewTab={(p) => handleNewTab(p)}
           onShowPackageContents={(p) => navigateTo(p)}
           onTogglePin={handleTogglePin}

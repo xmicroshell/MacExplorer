@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { explorerApi, isTauriRuntime } from '../api/bridge';
+import { entryCacheKey, explorerApi, getRawFileUrl, isTauriRuntime } from '../api/bridge';
 import type {
   ClipboardState,
   ConflictInfo,
@@ -8,6 +8,7 @@ import type {
   ExplorerPreferences,
   FileChecksums,
   FileEntry,
+  FilePreview,
   ItemProperties,
   SkinId,
   SortField,
@@ -232,6 +233,7 @@ export const UnifiedSettingsModal: React.FC<{
 
   const shortcutRows = zh
     ? [
+        ['Space (空格键)', '快速查看预览弹窗（系统原生 Quick Look 悬浮窗，不在 Dock 启动预览 App）'],
         ['Enter', '打开选中的文件夹或文件（告别 macOS 访达按回车变重命名！）'],
         ['F2', '行内重命名（自动仅高亮主文件名，安全保留 .ext 扩展名）'],
         ['Alt+D / Ctrl+L / F4', '聚焦地址栏输入完整路径（支持 /Users/... 与 C:\\...）'],
@@ -250,6 +252,7 @@ export const UnifiedSettingsModal: React.FC<{
         ['F5', '刷新当前目录'],
       ]
     : [
+        ['Space', 'Quick Look floating preview (native macOS Quick Look without launching Preview.app)'],
         ['Enter', 'Open selected folder or file (fixes Finder rename trap!)'],
         ['F2', 'Inline rename (auto-selects filename stem, preserves .ext)'],
         ['Alt+D / Ctrl+L / F4', 'Focus Address Bar to type / paste full path (or C:\\...)'],
@@ -776,6 +779,7 @@ export const ExplorerContextMenu: React.FC<{
   isSpecialRoute: boolean;
   onClose: () => void;
   onOpenItem: (entry: FileEntry) => void;
+  onQuickLook?: () => void;
   onOpenInNewTab: (path: string) => void;
   onShowPackageContents: (path: string) => void;
   onTogglePin: (entry: FileEntry) => void;
@@ -800,6 +804,7 @@ export const ExplorerContextMenu: React.FC<{
 }> = (props) => {
   const { menu } = props;
   const t = getStrings(props.language);
+  const zh = isChineseLanguage(props.language);
   const [expandedClassic, setExpandedClassic] = useState(props.classicByDefault);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [clampedPos, setClampedPos] = useState<{ left: number; top: number }>(() => ({
@@ -944,6 +949,20 @@ export const ExplorerContextMenu: React.FC<{
               <span>{t.open}</span>
               <span className="menu-shortcut">Enter</span>
             </button>
+
+            {props.onQuickLook && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  props.onQuickLook?.();
+                  props.onClose();
+                }}
+              >
+                <span>{zh ? `快速查看 “${entry.name}”` : `Quick Look "${entry.name}"`}</span>
+                <span className="menu-shortcut">Space</span>
+              </button>
+            )}
 
             {entry.isDir && !entry.isAppBundle && (
               <button
@@ -2163,6 +2182,224 @@ export const CloseLastTabConfirmModal: React.FC<{
         />
         <span>{t.closeLastTabDontAskAgain}</span>
       </label>
+    </DraggableDialogFrame>
+  );
+};
+
+/* ==================== 9. Quick Look Floating Preview Modal (Linux & Web Fallback) ==================== */
+export const QuickLookModal: React.FC<{
+  language: UILanguage;
+  entry: FileEntry;
+  refreshVersion: number;
+  onStepSelection: (delta: -1 | 1) => void;
+  onOpenItem: (entry: FileEntry) => void;
+  onClose: () => void;
+}> = ({ language, entry, refreshVersion, onStepSelection, onOpenItem, onClose }) => {
+  const t = getStrings(language);
+  const zh = isChineseLanguage(language);
+  const [preview, setPreview] = useState<FilePreview | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    explorerApi
+      .previewFile(entry.path)
+      .then((res) => {
+        if (!cancelled) {
+          setPreview(res);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreview(null);
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.path, refreshVersion]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === ' ' || e.code === 'Space') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        onStepSelection(1);
+        return;
+      }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        onStepSelection(-1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose, onStepSelection]);
+
+  const rawUrl = getRawFileUrl(entry.path, entryCacheKey(entry, refreshVersion));
+
+  return (
+    <DraggableDialogFrame
+      title={entry.name}
+      width={720}
+      height={540}
+      onClose={onClose}
+      footer={
+        <>
+          <div style={{ marginRight: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              title={zh ? '上一个项目 (↑)' : 'Previous item (↑)'}
+              onClick={() => onStepSelection(-1)}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              title={zh ? '下一个项目 (↓)' : 'Next item (↓)'}
+              onClick={() => onStepSelection(1)}
+            >
+              ↓
+            </button>
+            <span className="mono-meta" style={{ marginLeft: 6 }}>
+              {translateKind(entry.kind, language)}
+              {!entry.isDir ? ` • ${formatBytes(entry.size)}` : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              onClose();
+              onOpenItem(entry);
+            }}
+          >
+            {t.open}
+          </button>
+          <button type="button" className="btn-primary" onClick={onClose}>
+            {zh ? '关闭 (Space)' : 'Close (Space)'}
+          </button>
+        </>
+      }
+    >
+      {loading ? (
+        <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
+          {t.loadingPreview}
+        </div>
+      ) : preview?.previewType === 'image' ? (
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: 340,
+          }}
+        >
+          <img
+            src={rawUrl}
+            alt={entry.name}
+            style={{
+              maxWidth: '100%',
+              maxHeight: 400,
+              objectFit: 'contain',
+              borderRadius: 'var(--radius-md)',
+            }}
+          />
+        </div>
+      ) : preview?.previewType === 'video' ? (
+        <video
+          src={rawUrl}
+          controls
+          autoPlay
+          style={{ width: '100%', maxHeight: 400, borderRadius: 'var(--radius-md)' }}
+        />
+      ) : preview?.previewType === 'audio' ? (
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 18,
+            minHeight: 280,
+          }}
+        >
+          <FileEntryIcon entry={entry} size={72} />
+          <div style={{ fontWeight: 600, fontSize: 15 }}>{entry.name}</div>
+          <audio src={rawUrl} controls autoPlay style={{ width: '80%' }} />
+        </div>
+      ) : preview?.previewType === 'pdf' ? (
+        <iframe
+          src={rawUrl}
+          title={entry.name}
+          style={{
+            width: '100%',
+            height: 410,
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+          }}
+        />
+      ) : preview?.previewType === 'text' && preview.textContent != null ? (
+        <pre
+          className="preview-code-box"
+          style={{ margin: 0, flex: 1, maxHeight: 'none', minHeight: 360 }}
+        >
+          {preview.textContent}
+        </pre>
+      ) : preview?.previewType === 'archive' && preview.archiveEntries ? (
+        <div className="preview-code-box" style={{ margin: 0, flex: 1, maxHeight: 'none' }}>
+          {preview.archiveEntries.map((line, i) => (
+            <div key={i}>{line}</div>
+          ))}
+        </div>
+      ) : preview?.previewType === 'hex' && preview.hexDump ? (
+        <pre
+          className="preview-code-box"
+          style={{ margin: 0, flex: 1, maxHeight: 'none', minHeight: 360 }}
+        >
+          {preview.hexDump}
+        </pre>
+      ) : (
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            minHeight: 300,
+          }}
+        >
+          <FileEntryIcon entry={entry} size={80} />
+          <div style={{ fontWeight: 600, fontSize: 16 }}>{entry.name}</div>
+          <div className="mono-meta">
+            {translateKind(entry.kind, language)}
+            {preview?.childCount != null
+              ? ` • ${t.containsImmediateItems(preview.childCount)}`
+              : !entry.isDir
+              ? ` • ${formatBytes(entry.size)}`
+              : ''}
+          </div>
+          <div className="mono-meta">
+            {t.colDateModified}: {formatDateTime(entry.modifiedMs)}
+          </div>
+        </div>
+      )}
     </DraggableDialogFrame>
   );
 };

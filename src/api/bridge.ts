@@ -169,6 +169,10 @@ export const explorerApi = {
     callBackend<{ ok: boolean }>('open_external_url', { url }),
   startNativeFileDrag: (paths: string[]) =>
     callBackend<{ started: boolean }>('start_native_file_drag', { paths }),
+  toggleQuickLook: (paths: string[]) =>
+    callBackend<{ supported: boolean }>('toggle_quick_look', { paths }),
+  syncQuickLook: (paths: string[]) =>
+    callBackend<{ supported: boolean }>('sync_quick_look', { paths }),
   quitApplication: () => callBackend<{ ok: boolean }>('quit_application'),
   checkGithubUpdate: () => callBackend<UpdateCheckResult>('check_github_update'),
   installGithubUpdate: (params: {

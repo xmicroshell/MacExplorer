@@ -453,6 +453,8 @@ fn dispatch_command(cmd: &str, payload: Value) -> Response {
         "sync_menu_language" => ok_json(json!({ "ok": true })),
         "open_external_url" => ok_json(json!({ "ok": true })),
         "start_native_file_drag" => ok_json(json!({ "started": false })),
+        "toggle_quick_look" => ok_json(json!({ "supported": false, "visible": false })),
+        "sync_quick_look" => ok_json(json!({ "supported": false, "visible": false })),
         "quit_application" => ok_json(json!({ "ok": true })),
         "check_github_update" => ok_json(core::check_github_update()),
         "install_github_update" => {

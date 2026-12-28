@@ -655,6 +655,332 @@ fn quit_application(app: AppHandle) -> Result<Value, String> {
     Ok(json!({ "ok": true }))
 }
 
+#[tauri::command]
+fn toggle_quick_look(app: AppHandle, paths: Vec<String>) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(win) = app.get_webview_window("main") else {
+            return Err("Main window not found".to_string());
+        };
+        macos_quicklook::toggle(app, &win, paths)?;
+        return Ok(json!({ "supported": true }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, paths);
+        Ok(json!({ "supported": false }))
+    }
+}
+
+#[tauri::command]
+fn sync_quick_look(app: AppHandle, paths: Vec<String>) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(win) = app.get_webview_window("main") else {
+            return Ok(json!({ "supported": true }));
+        };
+        macos_quicklook::sync_if_visible(app, &win, paths)?;
+        return Ok(json!({ "supported": true }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, paths);
+        Ok(json!({ "supported": false }))
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_quicklook {
+    use super::core;
+    use objc2::{
+        define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyClass, AnyObject, Bool},
+        MainThreadMarker, MainThreadOnly,
+    };
+    use objc2_app_kit::{NSEvent, NSEventType, NSResponder, NSView, NSWindow};
+    use objc2_foundation::{NSBundle, NSString, NSURL};
+    use serde_json::json;
+    use std::cell::{Cell, RefCell};
+    use std::sync::OnceLock;
+    use tauri::{AppHandle, Emitter, WebviewWindow};
+
+    static QL_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    thread_local! {
+        static QUICKLOOK_URLS: RefCell<Vec<Retained<NSURL>>> = const { RefCell::new(Vec::new()) };
+        static QUICKLOOK_PREV_URLS: RefCell<Vec<Retained<NSURL>>> = const { RefCell::new(Vec::new()) };
+        static QUICKLOOK_RESPONDER: RefCell<Option<Retained<QuickLookResponder>>> = const { RefCell::new(None) };
+        static QUICKLOOK_WINDOW_ADDR: Cell<usize> = const { Cell::new(0) };
+    }
+
+    define_class!(
+        #[unsafe(super(NSResponder))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MacExplorerQuickLookResponder"]
+        pub struct QuickLookResponder;
+
+        #[allow(non_snake_case)]
+        impl QuickLookResponder {
+            #[unsafe(method(acceptsPreviewPanelControl:))]
+            fn acceptsPreviewPanelControl(&self, _panel: &AnyObject) -> Bool {
+                Bool::YES
+            }
+
+            #[unsafe(method(beginPreviewPanelControl:))]
+            fn beginPreviewPanelControl(&self, panel: &AnyObject) {
+                unsafe {
+                    let _: () = msg_send![panel, setDataSource: self];
+                    let _: () = msg_send![panel, setDelegate: self];
+                    let _: () = msg_send![panel, reloadData];
+                }
+            }
+
+            #[unsafe(method(endPreviewPanelControl:))]
+            fn endPreviewPanelControl(&self, panel: &AnyObject) {
+                unsafe {
+                    let null_obj: *const AnyObject = std::ptr::null();
+                    let _: () = msg_send![panel, setDataSource: null_obj];
+                    let _: () = msg_send![panel, setDelegate: null_obj];
+                }
+            }
+
+            #[unsafe(method(numberOfPreviewItemsInPreviewPanel:))]
+            fn numberOfPreviewItemsInPreviewPanel(&self, _panel: &AnyObject) -> isize {
+                QUICKLOOK_URLS.with(|slot| slot.borrow().len() as isize)
+            }
+
+            #[unsafe(method(previewPanel:previewItemAtIndex:))]
+            fn previewPanel_previewItemAtIndex(
+                &self,
+                _panel: &AnyObject,
+                index: isize,
+            ) -> *mut AnyObject {
+                QUICKLOOK_URLS.with(|slot| {
+                    let urls = slot.borrow();
+                    if index >= 0 && (index as usize) < urls.len() {
+                        Retained::as_ptr(&urls[index as usize]) as *mut AnyObject
+                    } else {
+                        std::ptr::null_mut()
+                    }
+                })
+            }
+
+            #[unsafe(method(previewPanel:handleEvent:))]
+            fn previewPanel_handleEvent(&self, _panel: &AnyObject, event: &NSEvent) -> Bool {
+                if event.r#type() == NSEventType::KeyDown {
+                    let key_code = event.keyCode();
+                    let count = QUICKLOOK_URLS.with(|slot| slot.borrow().len());
+                    // UpArrow (126) / DownArrow (125), plus Left (123) / Right (124) when single-item
+                    if key_code == 125 || (count <= 1 && key_code == 124) {
+                        if let Some(app) = QL_APP_HANDLE.get() {
+                            let _ = app.emit("explorer://quicklook-step", json!({ "delta": 1 }));
+                        }
+                        return Bool::YES;
+                    }
+                    if key_code == 126 || (count <= 1 && key_code == 123) {
+                        if let Some(app) = QL_APP_HANDLE.get() {
+                            let _ = app.emit("explorer://quicklook-step", json!({ "delta": -1 }));
+                        }
+                        return Bool::YES;
+                    }
+                }
+                Bool::NO
+            }
+        }
+    );
+
+    impl QuickLookResponder {
+        fn new(mtm: MainThreadMarker) -> Retained<Self> {
+            let obj = mtm.alloc::<QuickLookResponder>().set_ivars(());
+            unsafe { msg_send![super(obj), init] }
+        }
+    }
+
+    fn resolve_valid_paths(raw_paths: Vec<String>) -> Vec<String> {
+        let mut out = Vec::with_capacity(raw_paths.len());
+        for raw in raw_paths {
+            if raw.starts_with("explorer://") {
+                continue;
+            }
+            let p = core::resolve_input_path(&raw);
+            if p.exists() || p.symlink_metadata().is_ok() {
+                out.push(p.to_string_lossy().to_string());
+            }
+        }
+        out
+    }
+
+    unsafe fn get_ql_preview_panel_class() -> Option<&'static AnyClass> {
+        if let Some(cls) = AnyClass::get(c"QLPreviewPanel") {
+            return Some(cls);
+        }
+        for fw_path in [
+            "/System/Library/Frameworks/QuickLookUI.framework",
+            "/System/Library/Frameworks/Quartz.framework/Frameworks/QuickLookUI.framework",
+            "/System/Library/Frameworks/Quartz.framework",
+        ] {
+            let ns_path = NSString::from_str(fw_path);
+            if let Some(bundle) = NSBundle::bundleWithPath(&ns_path) {
+                let _ = bundle.load();
+            }
+            if let Some(cls) = AnyClass::get(c"QLPreviewPanel") {
+                return Some(cls);
+            }
+        }
+        None
+    }
+
+    unsafe fn ensure_responder_installed(
+        mtm: MainThreadMarker,
+        ns_window: &NSWindow,
+    ) -> Retained<QuickLookResponder> {
+        let responder = QUICKLOOK_RESPONDER.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            if let Some(existing) = borrow.as_ref() {
+                existing.clone()
+            } else {
+                let created = QuickLookResponder::new(mtm);
+                *borrow = Some(created.clone());
+                created
+            }
+        });
+
+        let win_addr = (ns_window as *const NSWindow) as usize;
+        if QUICKLOOK_WINDOW_ADDR.get() != win_addr {
+            let old_next = ns_window.nextResponder();
+            responder.setNextResponder(old_next.as_deref());
+            ns_window.setNextResponder(Some(&*responder));
+            QUICKLOOK_WINDOW_ADDR.set(win_addr);
+        }
+
+        responder
+    }
+
+    fn store_urls(resolved_paths: &[String]) {
+        let mut urls = Vec::with_capacity(resolved_paths.len());
+        for p in resolved_paths {
+            let ns_p = NSString::from_str(p);
+            urls.push(NSURL::fileURLWithPath(&ns_p));
+        }
+        QUICKLOOK_URLS.with(|slot| {
+            let old = std::mem::replace(&mut *slot.borrow_mut(), urls);
+            QUICKLOOK_PREV_URLS.with(|prev| {
+                *prev.borrow_mut() = old;
+            });
+        });
+    }
+
+    pub fn toggle(
+        app: AppHandle,
+        win: &WebviewWindow,
+        raw_paths: Vec<String>,
+    ) -> Result<(), String> {
+        let _ = QL_APP_HANDLE.set(app);
+        let resolved = resolve_valid_paths(raw_paths);
+
+        win.with_webview(move |wv| {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            unsafe {
+                let Some(ql_cls) = get_ql_preview_panel_class() else {
+                    return;
+                };
+                let exists: Bool = msg_send![ql_cls, sharedPreviewPanelExists];
+                if exists.as_bool() {
+                    let panel: *mut AnyObject = msg_send![ql_cls, sharedPreviewPanel];
+                    if !panel.is_null() {
+                        let visible: Bool = msg_send![panel, isVisible];
+                        if visible.as_bool() {
+                            let null_obj: *const AnyObject = std::ptr::null();
+                            let _: () = msg_send![panel, orderOut: null_obj];
+                            return;
+                        }
+                    }
+                }
+
+                if resolved.is_empty() {
+                    return;
+                }
+
+                let view_ptr = wv.inner() as *mut NSView;
+                if view_ptr.is_null() {
+                    return;
+                }
+                let ns_view = &*view_ptr;
+                let Some(ns_window) = ns_view.window() else {
+                    return;
+                };
+
+                let responder = ensure_responder_installed(mtm, &ns_window);
+                store_urls(&resolved);
+
+                let panel: *mut AnyObject = msg_send![ql_cls, sharedPreviewPanel];
+                if panel.is_null() {
+                    return;
+                }
+                let null_obj: *const AnyObject = std::ptr::null();
+                let _: () = msg_send![panel, updateController];
+                let _: () = msg_send![panel, setDataSource: &*responder];
+                let _: () = msg_send![panel, setDelegate: &*responder];
+                let _: () = msg_send![panel, makeKeyAndOrderFront: null_obj];
+                let _: () = msg_send![panel, reloadData];
+                let _: () = msg_send![panel, setCurrentPreviewItemIndex: 0isize];
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn sync_if_visible(
+        app: AppHandle,
+        win: &WebviewWindow,
+        raw_paths: Vec<String>,
+    ) -> Result<(), String> {
+        let _ = QL_APP_HANDLE.set(app);
+        let resolved = resolve_valid_paths(raw_paths);
+
+        win.with_webview(move |wv| {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            unsafe {
+                let Some(ql_cls) = AnyClass::get(c"QLPreviewPanel") else {
+                    return;
+                };
+                let exists: Bool = msg_send![ql_cls, sharedPreviewPanelExists];
+                if !exists.as_bool() {
+                    return;
+                }
+                let panel: *mut AnyObject = msg_send![ql_cls, sharedPreviewPanel];
+                if panel.is_null() {
+                    return;
+                }
+                let visible: Bool = msg_send![panel, isVisible];
+                if !visible.as_bool() {
+                    return;
+                }
+
+                let view_ptr = wv.inner() as *mut NSView;
+                if !view_ptr.is_null() {
+                    if let Some(ns_window) = (&*view_ptr).window() {
+                        let responder = ensure_responder_installed(mtm, &ns_window);
+                        let _: () = msg_send![panel, setDataSource: &*responder];
+                        let _: () = msg_send![panel, setDelegate: &*responder];
+                    }
+                }
+
+                store_urls(&resolved);
+                let _: () = msg_send![panel, reloadData];
+                if !resolved.is_empty() {
+                    let _: () = msg_send![panel, setCurrentPreviewItemIndex: 0isize];
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos_drag {
     use super::core;
@@ -1115,6 +1441,8 @@ pub fn run() {
             check_github_update,
             install_github_update,
             start_native_file_drag,
+            toggle_quick_look,
+            sync_quick_look,
             quit_application,
         ])
         .build(tauri::generate_context!())
