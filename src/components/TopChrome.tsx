@@ -1184,6 +1184,7 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
             [
               ['name', t.colName],
               ['modified', t.colDateModified],
+              ['created', t.dateCreated],
               ['type', t.colType],
               ['size', t.colSize],
             ] as const

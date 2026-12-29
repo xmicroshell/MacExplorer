@@ -68,6 +68,8 @@ const DEFAULT_PREFS: ExplorerPreferences = {
   showCheckboxes: false,
   showFileExtensions: true,
   showHiddenFiles: false,
+  showCreatedColumn: true,
+  showPermissionsColumn: true,
   foldersBeforeFiles: true,
   singleClickToOpen: false,
   enterKeyOpens: true,
@@ -3045,6 +3047,7 @@ export const App: React.FC = () => {
             }
             onRestoreTrash={handleRestoreTrash}
             onEmptyTrash={handleEmptyTrash}
+            onUpdatePrefs={updatePrefs}
           />
 
           {prefs.rightPane !== 'none' && (

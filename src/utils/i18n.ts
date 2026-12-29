@@ -1826,3 +1826,66 @@ export function translateKind(kind: string, lang: UILanguage): string {
   if (other && other[kind]) return other[kind];
   return kind;
 }
+
+export interface ColumnMenuStrings {
+  columnsHeader: string;
+  showCreatedColumn: string;
+  showPermissionsColumn: string;
+  resetColumnWidths: string;
+}
+
+const COLUMN_MENU_STRINGS: Record<UILanguage, ColumnMenuStrings> = {
+  'zh-CN': {
+    columnsHeader: '显示列',
+    showCreatedColumn: '在列表视图中显示“创建日期”列',
+    showPermissionsColumn: '在详细信息视图中显示“权限”列',
+    resetColumnWidths: '重置默认列宽',
+  },
+  'zh-TW': {
+    columnsHeader: '顯示欄位',
+    showCreatedColumn: '在列表檢視中顯示「建立日期」欄位',
+    showPermissionsColumn: '在詳細資料檢視中顯示「權限」欄位',
+    resetColumnWidths: '重設預設欄寬',
+  },
+  'en-US': {
+    columnsHeader: 'Visible Columns',
+    showCreatedColumn: 'Show "Date created" column in list views',
+    showPermissionsColumn: 'Show "Permissions" column in Details view',
+    resetColumnWidths: 'Reset default column widths',
+  },
+  'ja-JP': {
+    columnsHeader: '表示する列',
+    showCreatedColumn: '一覧表示で「作成日時」列を表示する',
+    showPermissionsColumn: '詳細表示で「アクセス権」列を表示する',
+    resetColumnWidths: '列幅を既定値に戻す',
+  },
+  'ko-KR': {
+    columnsHeader: '표시할 열',
+    showCreatedColumn: '목록 보기에 "만든 날짜" 열 표시',
+    showPermissionsColumn: '자세히 보기에 "권한" 열 표시',
+    resetColumnWidths: '기본 열 너비로 초기화',
+  },
+  'de-DE': {
+    columnsHeader: 'Sichtbare Spalten',
+    showCreatedColumn: 'Spalte „Erstelldatum“ in Listenansichten anzeigen',
+    showPermissionsColumn: 'Spalte „Berechtigungen“ in Detailansicht anzeigen',
+    resetColumnWidths: 'Standard-Spaltenbreiten zurücksetzen',
+  },
+  'fr-FR': {
+    columnsHeader: 'Colonnes affichées',
+    showCreatedColumn: 'Afficher la colonne « Date de création »',
+    showPermissionsColumn: 'Afficher la colonne « Autorisations » dans Détails',
+    resetColumnWidths: 'Réinitialiser la largeur des colonnes',
+  },
+  'es-ES': {
+    columnsHeader: 'Columnas visibles',
+    showCreatedColumn: 'Mostrar columna «Fecha de creación» en listas',
+    showPermissionsColumn: 'Mostrar columna «Permisos» en vista Detalles',
+    resetColumnWidths: 'Restablecer ancho de columnas',
+  },
+};
+
+export function getColumnMenuStrings(lang: UILanguage): ColumnMenuStrings {
+  return COLUMN_MENU_STRINGS[lang] || COLUMN_MENU_STRINGS['en-US'];
+}
+

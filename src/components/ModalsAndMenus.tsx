@@ -22,6 +22,7 @@ import { CmdIcon, FileEntryIcon, FolderIcon } from '../icons/FluentIcons';
 import { formatBytes, formatDateTime, SKIN_CATALOG } from '../utils/format';
 import {
   detectSystemLanguage,
+  getColumnMenuStrings,
   getLanguageNativeName,
   getStrings,
   isChineseLanguage,
@@ -741,6 +742,24 @@ export const UnifiedSettingsModal: React.FC<{
               onChange={(e) => onUpdatePrefs({ showCheckboxes: e.target.checked })}
             />
             {t.itemCheckboxes}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.showCreatedColumn !== false}
+              onChange={(e) => onUpdatePrefs({ showCreatedColumn: e.target.checked })}
+            />
+            {getColumnMenuStrings(prefs.language).showCreatedColumn}
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={prefs.showPermissionsColumn !== false}
+              onChange={(e) => onUpdatePrefs({ showPermissionsColumn: e.target.checked })}
+            />
+            {getColumnMenuStrings(prefs.language).showPermissionsColumn}
           </label>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

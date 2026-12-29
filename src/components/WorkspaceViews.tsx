@@ -20,7 +20,12 @@ import {
   formatDriveCapacity,
   groupEntries,
 } from '../utils/format';
-import { getStrings, translateFolderName, translateKind } from '../utils/i18n';
+import {
+  getColumnMenuStrings,
+  getStrings,
+  translateFolderName,
+  translateKind,
+} from '../utils/i18n';
 
 interface WorkspaceViewsProps {
   currentLocation: string;
@@ -55,10 +60,19 @@ interface WorkspaceViewsProps {
   onDropPathsToFolder: (paths: string[], destDir: string) => void;
   onRestoreTrash: (trashIds?: string[]) => void;
   onEmptyTrash: () => void;
+  onUpdatePrefs?: (patch: Partial<ExplorerPreferences>) => void;
   useNativeDragOut?: boolean;
   externalDropHoverPath?: string | null;
   onStartNativeDrag?: (paths: string[]) => void;
 }
+
+const DEFAULT_FIXED_COL_WIDTHS = {
+  modified: 136,
+  created: 136,
+  type: 112,
+  size: 82,
+  permissions: 140,
+};
 
 const GALLERY_ZOOM_STORAGE_KEY = 'macexplorer_gallery_zoom_v1';
 
@@ -152,15 +166,19 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   } = props;
 
   const t = getStrings(prefs.language);
+  const colMenuT = getColumnMenuStrings(prefs.language);
+  const showCreatedCol = prefs.showCreatedColumn !== false;
+  const showPermissionsCol = prefs.showPermissionsColumn !== false;
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [colWidths, setColWidths] = useState({
-    name: 225,
-    modified: 136,
-    type: 140,
-    size: 86,
-    permissions: 128,
-  });
+  const [colWidths, setColWidths] = useState(DEFAULT_FIXED_COL_WIDTHS);
+  const [minNameWidth, setMinNameWidth] = useState<number>(180);
+  const [leftFlexSplit, setLeftFlexSplit] = useState<number>(0.45);
+  const [headerMenu, setHeaderMenu] = useState<{
+    x: number;
+    y: number;
+    showPermissionsToggle: boolean;
+  } | null>(null);
   const [galleryZoom, setGalleryZoom] = useState<number>(loadInitialGalleryZoom);
   const [dropHoverPath, setDropHoverPath] = useState<string | null>(null);
   const [selectedDrive, setSelectedDrive] = useState<string | null>(null);
@@ -170,6 +188,32 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   );
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!headerMenu) return;
+    const onDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('.col-header-context-menu')) return;
+      setHeaderMenu(null);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        setHeaderMenu(null);
+      }
+    };
+    const onBlurOrScroll = () => setHeaderMenu(null);
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', onBlurOrScroll);
+    window.addEventListener('scroll', onBlurOrScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', onBlurOrScroll);
+      window.removeEventListener('scroll', onBlurOrScroll, true);
+    };
+  }, [headerMenu]);
 
   const updateGalleryZoom = (next: number) => {
     const clamped = Math.max(64, Math.min(320, next));
@@ -212,14 +256,23 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     setCollapsedGroups((prev) => ({ ...prev, [k]: !prev[k] }));
   };
 
-  const startColumnResize = (e: React.MouseEvent, col: keyof typeof colWidths) => {
+  const resetDefaultColumnWidths = () => {
+    setColWidths(DEFAULT_FIXED_COL_WIDTHS);
+    setMinNameWidth(180);
+    setLeftFlexSplit(0.45);
+  };
+
+  const startFixedColumnResize = (
+    e: React.MouseEvent,
+    col: keyof typeof DEFAULT_FIXED_COL_WIDTHS
+  ) => {
     e.stopPropagation();
     e.preventDefault();
     const startX = e.clientX;
     const startW = colWidths[col];
 
     const onMove = (ev: MouseEvent) => {
-      const next = Math.max(75, startW + (ev.clientX - startX));
+      const next = Math.max(68, Math.min(520, startW + (ev.clientX - startX)));
       setColWidths((prev) => ({ ...prev, [col]: next }));
     };
     const onUp = () => {
@@ -228,6 +281,56 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+  };
+
+  const startNameMinResize = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const thEl = (e.currentTarget as HTMLElement).closest('th');
+    const currentThW = thEl ? Math.max(160, thEl.getBoundingClientRect().width - 20) : minNameWidth;
+    const startX = e.clientX;
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(160, Math.round(currentThW + (ev.clientX - startX)));
+      setMinNameWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startFlexSplitResize = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const firstTh = (e.currentTarget as HTMLElement).closest('th');
+    const secondTh = firstTh?.nextElementSibling as HTMLElement | null;
+    if (!firstTh || !secondTh) return;
+    const startW1 = Math.max(100, firstTh.getBoundingClientRect().width - 20);
+    const startW2 = Math.max(100, secondTh.getBoundingClientRect().width);
+    const totalFlex = Math.max(200, startW1 + startW2);
+    const startX = e.clientX;
+
+    const onMove = (ev: MouseEvent) => {
+      const nextW1 = Math.max(110, Math.min(totalFlex - 110, startW1 + (ev.clientX - startX)));
+      setLeftFlexSplit(Math.max(0.18, Math.min(0.82, nextW1 / totalFlex)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const openHeaderContextMenu = (e: React.MouseEvent, showPermissionsToggle: boolean) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(e.clientX, Math.max(16, window.innerWidth - 260));
+    const y = Math.min(e.clientY, Math.max(16, window.innerHeight - 190));
+    setHeaderMenu({ x, y, showPermissionsToggle });
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
@@ -305,21 +408,79 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     window.addEventListener('mouseup', onUp);
   };
 
-  const renderMarqueeOverlay = () => {
-    if (!marquee || typeof document === 'undefined') return null;
-    return createPortal(
-      <div
-        className="marquee-rect"
-        style={{
-          left: marquee.x1,
-          top: marquee.y1,
-          width: Math.max(1, marquee.x2 - marquee.x1),
-          height: Math.max(1, marquee.y2 - marquee.y1),
-        }}
-      />,
-      document.body
-    );
-  };
+  const renderMarqueeOverlay = () => (
+    <>
+      {marquee &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="marquee-rect"
+            style={{
+              left: marquee.x1,
+              top: marquee.y1,
+              width: Math.max(1, marquee.x2 - marquee.x1),
+              height: Math.max(1, marquee.y2 - marquee.y1),
+            }}
+          />,
+          document.body
+        )}
+      {headerMenu && (
+        <div
+          className="floating-menu col-header-context-menu"
+          style={{ left: headerMenu.x, top: headerMenu.y, minWidth: 214, zIndex: 140 }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          <div className="menu-section-title">{colMenuT.columnsHeader}</div>
+          <button type="button" className="menu-item" disabled style={{ opacity: 0.7 }}>
+            <span>{t.colName}</span>
+            <span>✓</span>
+          </button>
+          <button type="button" className="menu-item" disabled style={{ opacity: 0.7 }}>
+            <span>{t.colDateModified}</span>
+            <span>✓</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              props.onUpdatePrefs?.({ showCreatedColumn: !showCreatedCol });
+              setHeaderMenu(null);
+            }}
+          >
+            <span>{t.dateCreated}</span>
+            <span>{showCreatedCol ? '✓' : ''}</span>
+          </button>
+          {headerMenu.showPermissionsToggle && (
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                props.onUpdatePrefs?.({ showPermissionsColumn: !showPermissionsCol });
+                setHeaderMenu(null);
+              }}
+            >
+              <span>{t.colPermissions}</span>
+              <span>{showPermissionsCol ? '✓' : ''}</span>
+            </button>
+          )}
+          <div className="menu-sep" />
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              resetDefaultColumnWidths();
+              setHeaderMenu(null);
+            }}
+          >
+            <span>{colMenuT.resetColumnWidths}</span>
+          </button>
+        </div>
+      )}
+    </>
+  );
 
   const renderTableGutterCell = () => (
     <td
@@ -533,60 +694,113 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               <span className="group-count">({recentFiles.length})</span>
               <div className="group-header-line" />
             </div>
-            {!recCollapsed && (
-              <table className="details-table">
-                <colgroup>
-                  <col style={{ width: 20 }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.40)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.34)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.16)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.10)' }} />
-                  <col style={{ width: 20 }} />
-                </colgroup>
-                <thead className="details-thead">
-                  <tr>
-                    <th colSpan={2} className="details-th details-th-first">
-                      {t.colName}
-                    </th>
-                    <th className="details-th">{t.colLocation}</th>
-                    <th className="details-th">{t.colDateModified}</th>
-                    <th colSpan={2} className="details-th col-size details-th-last">
-                      {t.colSize}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentFiles.map((entry) => {
-                    const selected = selectedPaths.has(entry.path);
-                    return (
-                      <tr
-                        key={entry.path}
-                        data-entry-path={entry.path}
-                        className={`details-row ${selected ? 'selected' : ''}`}
-                        onClick={(e) => handleEntryClick(e, entry)}
-                        onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
-                        onContextMenu={(e) => props.onContextMenuItem(e, entry)}
-                        {...bindDragSource(entry)}
+            {!recCollapsed &&
+              (() => {
+                const homeFixedPx =
+                  colWidths.modified + (showCreatedCol ? colWidths.created : 0) + colWidths.size;
+                const homeTotalFixed = 40 + homeFixedPx;
+                return (
+                  <div className="details-table-wrap">
+                    <table
+                      className="details-table"
+                      style={{ minWidth: homeTotalFixed + 300 }}
+                    >
+                      <colgroup>
+                        <col style={{ width: 20 }} />
+                        <col
+                          style={{
+                            width: `calc((100% - ${homeTotalFixed}px) * ${leftFlexSplit.toFixed(4)})`,
+                          }}
+                        />
+                        <col
+                          style={{
+                            width: `calc((100% - ${homeTotalFixed}px) * ${(
+                              1 - leftFlexSplit
+                            ).toFixed(4)})`,
+                          }}
+                        />
+                        <col style={{ width: colWidths.modified }} />
+                        {showCreatedCol && <col style={{ width: colWidths.created }} />}
+                        <col style={{ width: colWidths.size }} />
+                        <col style={{ width: 20 }} />
+                      </colgroup>
+                      <thead
+                        className="details-thead"
+                        onContextMenu={(e) => openHeaderContextMenu(e, false)}
                       >
-                        {renderTableGutterCell()}
-                        <td className="details-td-first">
-                          <div className="cell-name-inner">
-                            <FileEntryIcon entry={entry} size={18} />
-                            <span>{displayFileName(entry, prefs.showFileExtensions)}</span>
-                          </div>
-                        </td>
-                        <td className="mono-meta">{entry.parentPath}</td>
-                        <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
-                        <td className="mono-meta details-td-last" style={{ textAlign: 'right' }}>
-                          {formatBytes(entry.size, entry.isDir)}
-                        </td>
-                        {renderTableGutterCell()}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
+                        <tr>
+                          <th colSpan={2} className="details-th details-th-first">
+                            {t.colName}
+                            <span
+                              className="col-resizer"
+                              onMouseDown={startFlexSplitResize}
+                              onDoubleClick={resetDefaultColumnWidths}
+                            />
+                          </th>
+                          <th className="details-th">{t.colLocation}</th>
+                          <th className="details-th">
+                            {t.colDateModified}
+                            <span
+                              className="col-resizer"
+                              onMouseDown={(e) => startFixedColumnResize(e, 'modified')}
+                              onDoubleClick={resetDefaultColumnWidths}
+                            />
+                          </th>
+                          {showCreatedCol && (
+                            <th className="details-th">
+                              {t.dateCreated}
+                              <span
+                                className="col-resizer"
+                                onMouseDown={(e) => startFixedColumnResize(e, 'created')}
+                                onDoubleClick={resetDefaultColumnWidths}
+                              />
+                            </th>
+                          )}
+                          <th colSpan={2} className="details-th col-size details-th-last">
+                            {t.colSize}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {recentFiles.map((entry) => {
+                          const selected = selectedPaths.has(entry.path);
+                          return (
+                            <tr
+                              key={entry.path}
+                              data-entry-path={entry.path}
+                              className={`details-row ${selected ? 'selected' : ''}`}
+                              onClick={(e) => handleEntryClick(e, entry)}
+                              onDoubleClick={(e) => handleEntryDoubleClick(e, entry)}
+                              onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                              {...bindDragSource(entry)}
+                            >
+                              {renderTableGutterCell()}
+                              <td className="details-td-first">
+                                <div className="cell-name-inner">
+                                  <FileEntryIcon entry={entry} size={18} />
+                                  <span>{displayFileName(entry, prefs.showFileExtensions)}</span>
+                                </div>
+                              </td>
+                              <td className="mono-meta">{entry.parentPath}</td>
+                              <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
+                              {showCreatedCol && (
+                                <td className="mono-meta">{formatDateTime(entry.createdMs)}</td>
+                              )}
+                              <td
+                                className="mono-meta details-td-last"
+                                style={{ textAlign: 'right' }}
+                              >
+                                {formatBytes(entry.size, entry.isDir)}
+                              </td>
+                              {renderTableGutterCell()}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
           </section>
           <div className="workspace-blank-tail" />
         </div>
@@ -837,61 +1051,102 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
               {t.recycleBinEmpty}
             </div>
           ) : (
-            <div className="details-table-wrap">
-              <table className="details-table">
-                <colgroup>
-                  <col style={{ width: 20 }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.30)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.34)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.16)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.12)' }} />
-                  <col style={{ width: 'calc((100% - 40px) * 0.08)' }} />
-                  <col style={{ width: 20 }} />
-                </colgroup>
-                <thead className="details-thead">
-                  <tr>
-                    <th colSpan={2} className="details-th details-th-first">
-                      {t.colName}
-                    </th>
-                    <th className="details-th">{t.colOriginalLocation}</th>
-                    <th className="details-th">{t.colDateDeleted}</th>
-                    <th className="details-th">{t.colType}</th>
-                    <th colSpan={2} className="details-th col-size details-th-last">
-                      {t.colSize}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.map((entry) => {
-                    const selected = selectedPaths.has(entry.path);
-                    return (
-                      <tr
-                        key={entry.path}
-                        data-entry-path={entry.path}
-                        className={`details-row ${selected ? 'selected' : ''}`}
-                        onClick={(e) => handleEntryClick(e, entry)}
-                        onContextMenu={(e) => props.onContextMenuItem(e, entry)}
-                      >
-                        {renderTableGutterCell()}
-                        <td className="details-td-first">
-                          <div className="cell-name-inner">
-                            <FileEntryIcon entry={entry} size={18} />
-                            <span>{entry.name}</span>
-                          </div>
-                        </td>
-                        <td className="mono-meta">{entry.originalPath || '—'}</td>
-                        <td className="mono-meta">{formatDateTime(entry.deletedAtMs)}</td>
-                        <td>{translateKind(entry.kind, prefs.language)}</td>
-                        <td className="mono-meta details-td-last" style={{ textAlign: 'right' }}>
-                          {formatBytes(entry.size, entry.isDir)}
-                        </td>
-                        {renderTableGutterCell()}
+            (() => {
+              const trashFixedPx = colWidths.modified + colWidths.type + colWidths.size;
+              const trashTotalFixed = 40 + trashFixedPx;
+              return (
+                <div className="details-table-wrap">
+                  <table
+                    className="details-table"
+                    style={{ minWidth: trashTotalFixed + 300 }}
+                  >
+                    <colgroup>
+                      <col style={{ width: 20 }} />
+                      <col
+                        style={{
+                          width: `calc((100% - ${trashTotalFixed}px) * ${leftFlexSplit.toFixed(4)})`,
+                        }}
+                      />
+                      <col
+                        style={{
+                          width: `calc((100% - ${trashTotalFixed}px) * ${(
+                            1 - leftFlexSplit
+                          ).toFixed(4)})`,
+                        }}
+                      />
+                      <col style={{ width: colWidths.modified }} />
+                      <col style={{ width: colWidths.type }} />
+                      <col style={{ width: colWidths.size }} />
+                      <col style={{ width: 20 }} />
+                    </colgroup>
+                    <thead className="details-thead">
+                      <tr>
+                        <th colSpan={2} className="details-th details-th-first">
+                          {t.colName}
+                          <span
+                            className="col-resizer"
+                            onMouseDown={startFlexSplitResize}
+                            onDoubleClick={resetDefaultColumnWidths}
+                          />
+                        </th>
+                        <th className="details-th">{t.colOriginalLocation}</th>
+                        <th className="details-th">
+                          {t.colDateDeleted}
+                          <span
+                            className="col-resizer"
+                            onMouseDown={(e) => startFixedColumnResize(e, 'modified')}
+                            onDoubleClick={resetDefaultColumnWidths}
+                          />
+                        </th>
+                        <th className="details-th">
+                          {t.colType}
+                          <span
+                            className="col-resizer"
+                            onMouseDown={(e) => startFixedColumnResize(e, 'type')}
+                            onDoubleClick={resetDefaultColumnWidths}
+                          />
+                        </th>
+                        <th colSpan={2} className="details-th col-size details-th-last">
+                          {t.colSize}
+                        </th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody>
+                      {entries.map((entry) => {
+                        const selected = selectedPaths.has(entry.path);
+                        return (
+                          <tr
+                            key={entry.path}
+                            data-entry-path={entry.path}
+                            className={`details-row ${selected ? 'selected' : ''}`}
+                            onClick={(e) => handleEntryClick(e, entry)}
+                            onContextMenu={(e) => props.onContextMenuItem(e, entry)}
+                          >
+                            {renderTableGutterCell()}
+                            <td className="details-td-first">
+                              <div className="cell-name-inner">
+                                <FileEntryIcon entry={entry} size={18} />
+                                <span>{entry.name}</span>
+                              </div>
+                            </td>
+                            <td className="mono-meta">{entry.originalPath || '—'}</td>
+                            <td className="mono-meta">{formatDateTime(entry.deletedAtMs)}</td>
+                            <td>{translateKind(entry.kind, prefs.language)}</td>
+                            <td
+                              className="mono-meta details-td-last"
+                              style={{ textAlign: 'right' }}
+                            >
+                              {formatBytes(entry.size, entry.isDir)}
+                            </td>
+                            {renderTableGutterCell()}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()
           )}
           <div className="workspace-blank-tail" />
         </div>
@@ -920,27 +1175,54 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
 
   const renderItemsForView = (items: FileEntry[]) => {
     if (viewMode === 'details') {
-      const totalColW =
-        colWidths.name +
+      const showPermInFolder = !isSearchActive && showPermissionsCol;
+      const fixedRightPx =
         colWidths.modified +
+        (showCreatedCol ? colWidths.created : 0) +
         colWidths.type +
         colWidths.size +
-        colWidths.permissions;
-      const colExpr = (w: number) => `calc((100% - 40px) * ${(w / totalColW).toFixed(6)})`;
+        (showPermInFolder ? colWidths.permissions : 0);
+      const totalFixedWithGutters = 40 + fixedRightPx;
+      const tableMinWidth = isSearchActive
+        ? totalFixedWithGutters + 300
+        : totalFixedWithGutters + minNameWidth;
 
       return (
         <div className="details-table-wrap">
-          <table className="details-table">
+          <table className="details-table" style={{ minWidth: tableMinWidth }}>
             <colgroup>
               <col style={{ width: 20 }} />
-              <col style={{ width: colExpr(colWidths.name) }} />
-              <col style={{ width: colExpr(colWidths.modified) }} />
-              <col style={{ width: colExpr(colWidths.type) }} />
-              <col style={{ width: colExpr(colWidths.size) }} />
-              <col style={{ width: colExpr(colWidths.permissions) }} />
+              {isSearchActive ? (
+                <>
+                  <col
+                    style={{
+                      width: `calc((100% - ${totalFixedWithGutters}px) * ${leftFlexSplit.toFixed(
+                        4
+                      )})`,
+                    }}
+                  />
+                  <col
+                    style={{
+                      width: `calc((100% - ${totalFixedWithGutters}px) * ${(
+                        1 - leftFlexSplit
+                      ).toFixed(4)})`,
+                    }}
+                  />
+                </>
+              ) : (
+                <col />
+              )}
+              <col style={{ width: colWidths.modified }} />
+              {showCreatedCol && <col style={{ width: colWidths.created }} />}
+              <col style={{ width: colWidths.type }} />
+              <col style={{ width: colWidths.size }} />
+              {showPermInFolder && <col style={{ width: colWidths.permissions }} />}
               <col style={{ width: 20 }} />
             </colgroup>
-            <thead className="details-thead">
+            <thead
+              className="details-thead"
+              onContextMenu={(e) => openHeaderContextMenu(e, !isSearchActive)}
+            >
               <tr>
                 <th
                   colSpan={2}
@@ -948,32 +1230,96 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                   onClick={() => props.onSetSort('name')}
                 >
                   {t.colName} {sortField === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'name')} />
+                  <span
+                    className="col-resizer"
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseDown={isSearchActive ? startFlexSplitResize : startNameMinResize}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      resetDefaultColumnWidths();
+                    }}
+                  />
                 </th>
+                {isSearchActive && <th className="details-th">{t.colLocation}</th>}
                 <th
                   className="details-th"
                   onClick={() => props.onSetSort('modified')}
                 >
-                  {t.colDateModified} {sortField === 'modified' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'modified')} />
+                  {t.colDateModified}{' '}
+                  {sortField === 'modified' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                  <span
+                    className="col-resizer"
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => startFixedColumnResize(e, 'modified')}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      resetDefaultColumnWidths();
+                    }}
+                  />
                 </th>
+                {showCreatedCol && (
+                  <th
+                    className="details-th"
+                    onClick={() => props.onSetSort('created')}
+                  >
+                    {t.dateCreated}{' '}
+                    {sortField === 'created' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                    <span
+                      className="col-resizer"
+                      onClick={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => startFixedColumnResize(e, 'created')}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        resetDefaultColumnWidths();
+                      }}
+                    />
+                  </th>
+                )}
                 <th
                   className="details-th"
                   onClick={() => props.onSetSort('type')}
                 >
                   {t.colType} {sortField === 'type' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'type')} />
+                  <span
+                    className="col-resizer"
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => startFixedColumnResize(e, 'type')}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      resetDefaultColumnWidths();
+                    }}
+                  />
                 </th>
-                <th
-                  className="details-th col-size"
-                  onClick={() => props.onSetSort('size')}
-                >
-                  {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
-                  <span className="col-resizer" onMouseDown={(e) => startColumnResize(e, 'size')} />
-                </th>
-                <th colSpan={2} className="details-th details-th-last">
-                  {isSearchActive ? t.colLocation : t.colPermissions}
-                </th>
+                {showPermInFolder ? (
+                  <>
+                    <th
+                      className="details-th col-size"
+                      onClick={() => props.onSetSort('size')}
+                    >
+                      {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                      <span
+                        className="col-resizer"
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => startFixedColumnResize(e, 'size')}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          resetDefaultColumnWidths();
+                        }}
+                      />
+                    </th>
+                    <th colSpan={2} className="details-th details-th-last">
+                      {t.colPermissions}
+                    </th>
+                  </>
+                ) : (
+                  <th
+                    colSpan={2}
+                    className="details-th col-size details-th-last"
+                    onClick={() => props.onSetSort('size')}
+                  >
+                    {t.colSize} {sortField === 'size' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -1016,16 +1362,28 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
                         {renderEntryLabel(entry)}
                       </div>
                     </td>
+                    {isSearchActive && <td className="mono-meta">{entry.parentPath}</td>}
                     <td className="mono-meta">{formatDateTime(entry.modifiedMs)}</td>
+                    {showCreatedCol && (
+                      <td className="mono-meta">{formatDateTime(entry.createdMs)}</td>
+                    )}
                     <td style={{ color: 'var(--text-secondary)' }}>
                       {translateKind(entry.kind, prefs.language)}
                     </td>
-                    <td className="mono-meta" style={{ textAlign: 'right' }}>
-                      {formatBytes(entry.size, entry.isDir)}
-                    </td>
-                    <td className="mono-meta details-td-last">
-                      {isSearchActive ? entry.parentPath : `${entry.permissions} (${entry.modeOctal})`}
-                    </td>
+                    {showPermInFolder ? (
+                      <>
+                        <td className="mono-meta" style={{ textAlign: 'right' }}>
+                          {formatBytes(entry.size, entry.isDir)}
+                        </td>
+                        <td className="mono-meta details-td-last">
+                          {`${entry.permissions} (${entry.modeOctal})`}
+                        </td>
+                      </>
+                    ) : (
+                      <td className="mono-meta details-td-last" style={{ textAlign: 'right' }}>
+                        {formatBytes(entry.size, entry.isDir)}
+                      </td>
+                    )}
                     {renderTableGutterCell()}
                   </tr>
                 );

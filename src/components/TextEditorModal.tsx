@@ -64,9 +64,7 @@ export const TextEditorModal: React.FC<{
   const zh = isChineseLanguage(language);
   const dialogId = useId();
 
-  const initialDark = skin.includes('dark');
-  const [darkTheme, setDarkTheme] = useState<boolean>(initialDark);
-  const [maximized, setMaximized] = useState<boolean>(false);
+  const darkTheme = skin.includes('dark');
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -276,7 +274,7 @@ export const TextEditorModal: React.FC<{
       window.cancelAnimationFrame(raf);
       ro?.disconnect();
     };
-  }, [wordWrap, lines, lineCount, fontSize, lineHeightPx, maximized]);
+  }, [wordWrap, lines, lineCount, fontSize, lineHeightPx]);
 
   const scrollTextareaToOffset = useCallback(
     (charOffset: number, selectEnd?: number, keepFocusOnInput?: HTMLInputElement | null) => {
@@ -818,9 +816,8 @@ export const TextEditorModal: React.FC<{
     }
   };
 
-  // Drag titlebar when not maximized
+  // Drag titlebar
   const startDrag = (e: React.MouseEvent) => {
-    if (maximized) return;
     if ((e.target as HTMLElement).closest('button, input')) return;
     e.preventDefault();
     const startX = e.clientX - offset.x;
@@ -879,56 +876,28 @@ export const TextEditorModal: React.FC<{
         aria-modal="true"
         aria-label={entry.name}
         tabIndex={-1}
-        className={`vsc-editor-modal ${darkTheme ? 'vsc-dark' : 'vsc-light'} ${
-          maximized ? 'maximized' : ''
-        }`}
-        style={
-          maximized
-            ? undefined
-            : {
-                transform: `translate(${offset.x}px, ${offset.y}px)`,
-              }
-        }
+        className={`vsc-editor-modal ${darkTheme ? 'vsc-dark' : 'vsc-light'}`}
+        style={{
+          transform: `translate(${offset.x}px, ${offset.y}px)`,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 1. VS Code Titlebar */}
-        <div
-          className="vsc-titlebar"
-          onMouseDown={startDrag}
-          onDoubleClick={() => setMaximized((m) => !m)}
-        >
+        {/* 1. Clean Dialog Titlebar (follows app skin, no standalone badge/theme/maximize buttons) */}
+        <div className="vsc-titlebar" onMouseDown={startDrag}>
           <div className="vsc-titlebar-left">
-            <span className="vsc-app-badge">VS Editor</span>
-            <span className="vsc-title-filename">
-              {entry.name}
-              {isDirty ? ' ●' : ''}
-            </span>
+            <FileEntryIcon entry={entry} size={16} />
+            <span className="vsc-title-filename">{entry.name}</span>
+            {docMeta?.readonly && (
+              <span className="vsc-readonly-pill">{zh ? '只读' : 'Read-Only'}</span>
+            )}
+            {isDirty && (
+              <span
+                className="vsc-dirty-dot"
+                title={zh ? '未保存更改' : 'Unsaved changes'}
+              />
+            )}
           </div>
           <div className="vsc-titlebar-actions">
-            <button
-              type="button"
-              className="vsc-win-btn"
-              title={
-                darkTheme
-                  ? zh
-                    ? '切换为亮色编辑器主题'
-                    : 'Switch to Light+ editor theme'
-                  : zh
-                  ? '切换为暗色编辑器主题'
-                  : 'Switch to Dark+ editor theme'
-              }
-              onClick={() => setDarkTheme((d) => !d)}
-            >
-              {darkTheme ? '☀️' : '🌙'}
-            </button>
-            <button
-              type="button"
-              className="vsc-win-btn"
-              title={maximized ? (zh ? '还原大小' : 'Restore') : zh ? '最大化' : 'Maximize'}
-              onClick={() => setMaximized((m) => !m)}
-            >
-              {maximized ? '❐' : '□'}
-            </button>
             <button
               type="button"
               className="vsc-win-btn close"
@@ -940,15 +909,10 @@ export const TextEditorModal: React.FC<{
           </div>
         </div>
 
-        {/* 2. VS Code Tab Bar & Command Strip */}
+        {/* 2. Breadcrumb & Action Command Strip (no redundant single-file tab) */}
         <div className="vsc-tabbar">
-          <div className="vsc-active-tab">
-            <FileEntryIcon entry={entry} size={16} />
-            <span className="vsc-tab-label">{entry.name}</span>
-            {docMeta?.readonly && (
-              <span className="vsc-readonly-pill">{zh ? '只读' : 'Read-Only'}</span>
-            )}
-            {isDirty && <span className="vsc-dirty-dot" title={zh ? '未保存更改' : 'Unsaved changes'} />}
+          <div className="vsc-breadcrumbs" title={entry.path}>
+            <span>{breadcrumbPath}</span>
           </div>
 
           <div className="vsc-toolbar">
@@ -1014,11 +978,6 @@ export const TextEditorModal: React.FC<{
               </button>
             </div>
           </div>
-        </div>
-
-        {/* 3. Breadcrumb & Optional Binary Notice */}
-        <div className="vsc-breadcrumbs" title={entry.path}>
-          <span>{breadcrumbPath}</span>
         </div>
 
         {docMeta?.isBinary && (

@@ -239,7 +239,7 @@ export type ViewMode =
   | 'tiles'
   | 'content';
 
-export type SortField = 'name' | 'modified' | 'type' | 'size';
+export type SortField = 'name' | 'modified' | 'created' | 'type' | 'size';
 export type SortDirection = 'asc' | 'desc';
 export type GroupByField = 'none' | 'name' | 'modified' | 'type' | 'size';
 
@@ -314,6 +314,8 @@ export interface ExplorerPreferences {
   showCheckboxes: boolean;
   showFileExtensions: boolean;
   showHiddenFiles: boolean;
+  showCreatedColumn?: boolean;
+  showPermissionsColumn?: boolean;
   foldersBeforeFiles: boolean;
   singleClickToOpen: boolean;
   enterKeyOpens: boolean;

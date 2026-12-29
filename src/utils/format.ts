@@ -177,9 +177,11 @@ export function sortEntries(
     if (foldersBeforeFiles && a.isDir !== b.isDir) {
       return a.isDir ? -1 : 1;
     }
-    if (field === 'modified') {
-      const aKnown = isValidTimestamp(a.modifiedMs);
-      const bKnown = isValidTimestamp(b.modifiedMs);
+    if (field === 'modified' || field === 'created') {
+      const aTs = field === 'created' ? a.createdMs : a.modifiedMs;
+      const bTs = field === 'created' ? b.createdMs : b.modifiedMs;
+      const aKnown = isValidTimestamp(aTs);
+      const bKnown = isValidTimestamp(bTs);
       // Unknown ('—') timestamps always sort after known dates in both asc and desc order
       if (aKnown !== bKnown) {
         return aKnown ? -1 : 1;
@@ -187,7 +189,7 @@ export function sortEntries(
       if (!aKnown && !bKnown) {
         return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
       }
-      const diff = (a.modifiedMs as number) - (b.modifiedMs as number);
+      const diff = (aTs as number) - (bTs as number);
       if (diff !== 0) {
         return diff * mul;
       }

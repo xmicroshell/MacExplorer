@@ -1714,7 +1714,7 @@ body,
   gap: 8px;
 }
 
-/* ==================== VS Code-Style Built-in Plain-Text Editor Modal ==================== */
+/* ==================== Built-in Plain-Text Editor Modal ==================== */
 .vsc-editor-modal {
   width: min(920px, 92vw);
   height: min(640px, 86vh);
@@ -1727,32 +1727,26 @@ body,
   font-family: var(--font-ui);
 }
 
-.vsc-editor-modal.maximized {
-  width: 96vw;
-  height: 92vh;
-}
-
 .vsc-editor-modal.vsc-dark {
   --vsc-bg: #1e1e1e;
-  --vsc-title-bg: #323233;
-  --vsc-tabbar-bg: #252526;
-  --vsc-tab-active-bg: #1e1e1e;
-  --vsc-breadcrumb-bg: #1e1e1e;
+  --vsc-title-bg: #2a2a2d;
+  --vsc-tabbar-bg: #242427;
   --vsc-gutter-bg: #1e1e1e;
-  --vsc-gutter-fg: #858585;
-  --vsc-gutter-active-fg: #c6c6c6;
+  --vsc-gutter-fg: #7e828c;
+  --vsc-gutter-active-fg: #d4d4d8;
   --vsc-fg: #d4d4d4;
-  --vsc-muted: #9da5b4;
-  --vsc-border: #3c3c3c;
-  --vsc-widget-bg: #252526;
-  --vsc-input-bg: #3c3c3c;
-  --vsc-input-fg: #cccccc;
-  --vsc-input-border: #454545;
-  --vsc-focus-border: #007fd4;
-  --vsc-btn-bg: #333337;
-  --vsc-btn-hover: #3e3e42;
-  --vsc-status-bg: #007acc;
-  --vsc-status-fg: #ffffff;
+  --vsc-muted: #9ca3af;
+  --vsc-border: #36363a;
+  --vsc-widget-bg: #252528;
+  --vsc-input-bg: #343438;
+  --vsc-input-fg: #e4e4e7;
+  --vsc-input-border: #45454a;
+  --vsc-focus-border: var(--accent, #0078d4);
+  --vsc-btn-bg: #323236;
+  --vsc-btn-hover: #3e3e44;
+  --vsc-status-bg: #262629;
+  --vsc-status-fg: #b4b8c2;
+  --vsc-status-hover: rgba(255, 255, 255, 0.09);
   --vsc-selection-bg: rgba(38, 79, 120, 0.72);
   --vsc-match-bg: rgba(234, 92, 0, 0.36);
   --vsc-match-active-bg: rgba(255, 196, 0, 0.52);
@@ -1761,25 +1755,24 @@ body,
 
 .vsc-editor-modal.vsc-light {
   --vsc-bg: #ffffff;
-  --vsc-title-bg: #dddddd;
-  --vsc-tabbar-bg: #f3f3f3;
-  --vsc-tab-active-bg: #ffffff;
-  --vsc-breadcrumb-bg: #ffffff;
-  --vsc-gutter-bg: #ffffff;
-  --vsc-gutter-fg: #237893;
-  --vsc-gutter-active-fg: #0b216f;
+  --vsc-title-bg: #eceef2;
+  --vsc-tabbar-bg: #f6f7f9;
+  --vsc-gutter-bg: #fafafa;
+  --vsc-gutter-fg: #6b7280;
+  --vsc-gutter-active-fg: #111827;
   --vsc-fg: #1f2328;
-  --vsc-muted: #616161;
-  --vsc-border: #e4e4e4;
-  --vsc-widget-bg: #f3f3f3;
+  --vsc-muted: #6b7280;
+  --vsc-border: #e2e5ea;
+  --vsc-widget-bg: #f4f5f7;
   --vsc-input-bg: #ffffff;
   --vsc-input-fg: #1f2328;
-  --vsc-input-border: #cecece;
-  --vsc-focus-border: #007acc;
-  --vsc-btn-bg: #e8e8e8;
-  --vsc-btn-hover: #dadada;
-  --vsc-status-bg: #007acc;
-  --vsc-status-fg: #ffffff;
+  --vsc-input-border: #cfd4dc;
+  --vsc-focus-border: var(--accent, #0078d4);
+  --vsc-btn-bg: #ffffff;
+  --vsc-btn-hover: #e9ecf1;
+  --vsc-status-bg: #eef0f4;
+  --vsc-status-fg: #4b5563;
+  --vsc-status-hover: rgba(15, 23, 42, 0.07);
   --vsc-selection-bg: rgba(173, 214, 255, 0.72);
   --vsc-match-bg: rgba(234, 92, 0, 0.25);
   --vsc-match-active-bg: rgba(255, 188, 0, 0.48);
@@ -1787,12 +1780,12 @@ body,
 }
 
 .vsc-titlebar {
-  height: 34px;
-  min-height: 34px;
+  height: 36px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 12px;
+  padding: 0 8px 0 14px;
   background: var(--vsc-title-bg);
   color: var(--vsc-fg);
   border-bottom: 1px solid var(--vsc-border);
@@ -1807,18 +1800,8 @@ body,
   min-width: 0;
 }
 
-.vsc-app-badge {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #007acc;
-  color: #ffffff;
-}
-
 .vsc-title-filename {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -1832,13 +1815,14 @@ body,
 }
 
 .vsc-win-btn {
-  width: 26px;
+  width: 28px;
   height: 24px;
   border: none;
   border-radius: 5px;
   background: transparent;
   color: var(--vsc-fg);
-  font-size: 13px;
+  font-size: 15px;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1855,36 +1839,15 @@ body,
 }
 
 .vsc-tabbar {
-  height: 37px;
-  min-height: 37px;
+  height: 36px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding-right: 10px;
+  gap: 12px;
+  padding: 0 12px 0 14px;
   background: var(--vsc-tabbar-bg);
   border-bottom: 1px solid var(--vsc-border);
-}
-
-.vsc-active-tab {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 14px;
-  background: var(--vsc-tab-active-bg);
-  color: var(--vsc-fg);
-  border-right: 1px solid var(--vsc-border);
-  box-shadow: inset 0 2px 0 #007acc;
-  font-size: 12.5px;
-  min-width: 0;
-}
-
-.vsc-tab-label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 260px;
 }
 
 .vsc-readonly-pill {
@@ -1892,16 +1855,15 @@ body,
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(245, 158, 11, 0.2);
-  color: #f59e0b;
+  color: #d97706;
   font-weight: 600;
 }
 
 .vsc-dirty-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--vsc-fg);
-  opacity: 0.88;
+  background: var(--accent, #0078d4);
   flex-shrink: 0;
 }
 
@@ -1910,6 +1872,7 @@ body,
   align-items: center;
   gap: 5px;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .vsc-tool-btn {
@@ -1944,13 +1907,13 @@ body,
 }
 
 .vsc-tool-btn.primary {
-  background: #007acc;
-  border-color: #007acc;
+  background: var(--accent, #0078d4);
+  border-color: var(--accent, #0078d4);
   color: #ffffff;
 }
 
 .vsc-tool-btn.primary:hover:not(:disabled) {
-  background: #0062a3;
+  filter: brightness(0.93);
 }
 
 .vsc-tool-btn.danger {
@@ -1965,16 +1928,18 @@ body,
 }
 
 .vsc-breadcrumbs {
-  height: 23px;
-  min-height: 23px;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  padding: 0 14px;
-  background: var(--vsc-breadcrumb-bg);
   color: var(--vsc-muted);
-  border-bottom: 1px solid var(--vsc-border);
-  font-size: 11px;
+  font-size: 11.5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vsc-breadcrumbs > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2125,7 +2090,7 @@ body,
   min-height: 1em;
 }
 
-/* VS Code Floating Find & Replace Widget */
+/* Floating Find & Replace Widget */
 .vsc-find-widget {
   position: absolute;
   top: 6px;
@@ -2137,9 +2102,9 @@ body,
   padding: 6px 8px;
   background: var(--vsc-widget-bg);
   border: 1px solid var(--vsc-border);
-  border-left: 3px solid #007acc;
+  border-left: 3px solid var(--vsc-focus-border);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 .vsc-find-expander {
@@ -2220,8 +2185,8 @@ body,
 
 .vsc-opt-toggle.on {
   color: #ffffff;
-  background: #007acc;
-  border-color: #007acc;
+  background: var(--vsc-focus-border);
+  border-color: var(--vsc-focus-border);
 }
 
 .vsc-match-count {
@@ -2288,7 +2253,7 @@ body,
   background: var(--vsc-widget-bg);
   border: 1px solid var(--vsc-focus-border);
   border-radius: 6px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 
 .vsc-input {
@@ -2349,17 +2314,18 @@ body,
   margin-top: 6px;
 }
 
-/* VS Code Bottom Status Bar */
+/* Neutral Gray Bottom Status Bar */
 .vsc-statusbar {
-  height: 24px;
-  min-height: 24px;
+  height: 25px;
+  min-height: 25px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 10px;
+  padding: 0 12px;
   background: var(--vsc-status-bg);
   color: var(--vsc-status-fg);
+  border-top: 1px solid var(--vsc-border);
   font-size: 11.5px;
   user-select: none;
 }
@@ -2377,13 +2343,13 @@ body,
 }
 
 .vsc-status-item.dim {
-  opacity: 0.86;
+  opacity: 0.78;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .vsc-status-btn {
-  height: 22px;
+  height: 21px;
   padding: 0 6px;
   border: none;
   border-radius: 3px;
@@ -2395,6 +2361,7 @@ body,
 }
 
 .vsc-status-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--vsc-status-hover);
+  color: var(--vsc-fg);
 }
 
