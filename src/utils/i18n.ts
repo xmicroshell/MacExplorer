@@ -197,6 +197,7 @@ export interface UIStrings {
   revealInFinder: string;
   optionsMenu: string;
   open: string;
+  editTextFile: string;
   openInNewTab: string;
   showPackageContents: string;
   pinToQuickAccess: string;
@@ -437,6 +438,7 @@ const ZH_CN: UIStrings = {
   revealInFinder: '在 macOS 访达 (Finder) 中显示',
   optionsMenu: '选项 (语言、终端与皮肤设置)...',
   open: '打开',
+  editTextFile: '编辑',
   openInNewTab: '在新标签页中打开',
   showPackageContents: '显示包内容 (.app)',
   pinToQuickAccess: '固定到“快速访问”',
@@ -541,16 +543,17 @@ const ZH_CN: UIStrings = {
   optFoldersFirst: '排序时始终将文件夹排在文件之前',
   viewAndMenuSection: '查看与右键菜单',
   optClassicContext: '默认直接展开完整的 Windows 10 经典右键菜单',
-  macosIntegrationSection: 'macOS 系统默认文件管理器联动 (NSFileViewer)',
-  setNsFileViewerBtn: '设为默认“在文件夹中显示”查看器',
+  macosIntegrationSection: 'macOS 系统默认文件管理器联动 (NSFileViewer + LaunchServices)',
+  setNsFileViewerBtn: '设为默认“打开文件夹 / 在文件夹中显示”查看器',
   resetNsFileViewerBtn: '恢复 macOS 原厂 Finder',
   nsFileViewerHint:
-    '开启后，VS Code、浏览器等第三方应用点击“在 Finder 中显示”时会直接在 MacExplorer 中打开所在目录并选中目标文件（已运行的应用在开启后建议重启一次以刷新系统缓存；恢复为 Finder 时 MacExplorer 会自动无缝转发给 Finder，无需重启其他应用）。',
+    '开启后将同时注册 NSFileViewer 与 LaunchServices 文件夹处理器 (public.folder)：Edge / Chrome 下载栏点击“打开下载文件夹”或“在 Finder 中显示”、VS Code 定位文件等均会直接在 MacExplorer 中打开并选中目标文件（注：设置前已在运行的 Edge / Chrome / VS Code 需完全退出 ⌘Q 并重开一次以刷新其进程缓存；恢复为 Finder 则通过自动转发即刻生效）。',
   nsFileViewerStatusLabel: '当前默认查看器：',
-  nsFileViewerActiveBadge: 'MacExplorer（已接管外部文件定位）',
+  nsFileViewerActiveBadge: 'MacExplorer（已接管文件夹与文件定位）',
   nsFileViewerFinderBadge: 'macOS 原厂访达 (Finder)',
-  nsFileViewerEnabledToast: '已设为默认查看器（如 VS Code 已在运行，重启一次 VS Code 即可生效）',
-  nsFileViewerRestoredToast: '已恢复 macOS 原厂 Finder 为默认查看器（无需重启 VS Code，即刻生效）',
+  nsFileViewerEnabledToast:
+    '已同步注册 NSFileViewer 与默认文件夹打开器（若 Edge / Chrome / VS Code 已在运行，⌘Q 重启一次该应用即可生效）',
+  nsFileViewerRestoredToast: '已恢复 macOS 原厂 Finder 为默认文件夹与定位查看器（即刻生效）',
   dragToReorderHint: '按住上下拖动可调整快速访问顺序',
 
   shortcutsTitle: 'macOS 上的 Windows 资源管理器快捷键 (Ctrl 与 ⌘ 双键通用)',
@@ -668,6 +671,7 @@ const ZH_TW: UIStrings = {
   revealInFinder: '在 macOS Finder 中顯示',
   optionsMenu: '選項 (語言、終端機與外觀)...',
   open: '開啟',
+  editTextFile: '編輯',
   openInNewTab: '在新分頁中開啟',
   showPackageContents: '顯示套件內容 (.app)',
   pinToQuickAccess: '釘選到「快速存取」',
@@ -871,6 +875,7 @@ const EN_US: UIStrings = {
   revealInFinder: 'Reveal in macOS Finder',
   optionsMenu: 'Options (Language, Terminal & Skin)...',
   open: 'Open',
+  editTextFile: 'Edit',
   openInNewTab: 'Open in new tab',
   showPackageContents: 'Show Package Contents (.app)',
   pinToQuickAccess: 'Pin to Quick access',
@@ -977,16 +982,17 @@ const EN_US: UIStrings = {
   optFoldersFirst: 'Always group folders before files when sorting',
   viewAndMenuSection: 'View & Context Menu',
   optClassicContext: 'Always open full classic Windows 10 right-click menu by default',
-  macosIntegrationSection: 'macOS Default File Viewer Integration (NSFileViewer)',
-  setNsFileViewerBtn: 'Set as Default "Reveal" File Viewer',
+  macosIntegrationSection: 'macOS Default File Viewer Integration (NSFileViewer + LaunchServices)',
+  setNsFileViewerBtn: 'Set as Default Folder & "Reveal" Viewer',
   resetNsFileViewerBtn: 'Restore macOS Finder',
   nsFileViewerHint:
-    'Routes "Reveal in Finder" requests from apps like VS Code & browsers directly to MacExplorer and highlights the target file (restart already-running apps once after enabling; restoring Finder takes effect immediately via automatic forwarding).',
+    'Registers both NSFileViewer and the LaunchServices public.folder handler so "Open Downloads Folder" and "Show in Finder" in Edge, Chrome, VS Code, etc. open directly in MacExplorer and highlight the target item (quit ⌘Q and reopen already-running browsers/IDEs once after enabling to refresh their cache; restoring Finder takes effect immediately).',
   nsFileViewerStatusLabel: 'Current default viewer:',
-  nsFileViewerActiveBadge: 'MacExplorer (Active)',
+  nsFileViewerActiveBadge: 'MacExplorer (Folders & Reveal Active)',
   nsFileViewerFinderBadge: 'macOS Finder',
-  nsFileViewerEnabledToast: 'MacExplorer set as default viewer (restart running apps like VS Code once to apply)',
-  nsFileViewerRestoredToast: 'Restored macOS Finder as default viewer (active immediately)',
+  nsFileViewerEnabledToast:
+    'Registered NSFileViewer & LaunchServices folder handler (restart running Edge / Chrome / VS Code once via ⌘Q to apply)',
+  nsFileViewerRestoredToast: 'Restored macOS Finder as default folder & reveal viewer (active immediately)',
   dragToReorderHint: 'Drag up or down to reorder Quick access',
 
   shortcutsTitle: 'Windows Explorer Shortcuts on macOS (Ctrl & ⌘ Dual Support)',
@@ -1079,6 +1085,7 @@ const JA_JP: UIStrings = {
   openInTerminal: 'ターミナルで開く',
   revealInFinder: 'macOS Finder で表示',
   open: '開く',
+  editTextFile: '編集',
   openInNewTab: '新しいタブで開く',
   pinToQuickAccess: 'クイック アクセスにピン留め',
   unpinFromQuickAccess: 'クイック アクセスからピン留めを外す',
@@ -1203,6 +1210,7 @@ const KO_KR: UIStrings = {
   openInTerminal: '터미널에서 열기',
   revealInFinder: 'macOS Finder에서 보기',
   open: '열기',
+  editTextFile: '편집',
   openInNewTab: '새 탭에서 열기',
   pinToQuickAccess: '바로 가기에 고정',
   unpinFromQuickAccess: '바로 가기에서 고정 해제',
@@ -1324,6 +1332,7 @@ const DE_DE: UIStrings = {
   openInTerminal: 'Im Terminal öffnen',
   revealInFinder: 'Im macOS Finder anzeigen',
   open: 'Öffnen',
+  editTextFile: 'Bearbeiten',
   openInNewTab: 'In neuem Tab öffnen',
   pinToQuickAccess: 'An Schnellzugriff anheften',
   unpinFromQuickAccess: 'Vom Schnellzugriff lösen',
@@ -1438,6 +1447,7 @@ const FR_FR: UIStrings = {
   openInTerminal: 'Ouvrir dans le Terminal',
   revealInFinder: 'Afficher dans le Finder macOS',
   open: 'Ouvrir',
+  editTextFile: 'Modifier',
   openInNewTab: 'Ouvrir dans un nouvel onglet',
   pinToQuickAccess: 'Épingler à Accès rapide',
   unpinFromQuickAccess: 'Désépingler d’Accès rapide',
@@ -1552,6 +1562,7 @@ const ES_ES: UIStrings = {
   openInTerminal: 'Abrir en Terminal',
   revealInFinder: 'Mostrar en Finder de macOS',
   open: 'Abrir',
+  editTextFile: 'Editar',
   openInNewTab: 'Abrir en una pestaña nueva',
   pinToQuickAccess: 'Anclar a Acceso rápido',
   unpinFromQuickAccess: 'Desanclar de Acceso rápido',

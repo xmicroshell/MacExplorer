@@ -385,3 +385,27 @@ pub struct UpdateInstallResult {
     pub installed_path: String,
     pub version: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDocumentPayload {
+    pub path: String,
+    pub name: String,
+    pub content: String,
+    /// "UTF-8" | "UTF-8 with BOM" | "UTF-16 LE" | "UTF-16 BE" | "Lossy UTF-8"
+    pub encoding: String,
+    pub has_bom: bool,
+    /// "LF" | "CRLF"
+    pub line_ending: String,
+    pub language: String,
+    pub size: u64,
+    pub modified_ms: Option<i64>,
+    pub readonly: bool,
+    pub is_binary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsChangeEvent {
+    pub paths: Vec<String>,
+}

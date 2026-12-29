@@ -32,6 +32,93 @@ import {
 // Tracks mounted modal order so pressing `Escape` always dismisses only the top-most modal.
 const activeDialogStack: string[] = [];
 
+export function pushDialogStack(id: string): void {
+  activeDialogStack.push(id);
+}
+
+export function popDialogStack(id: string): void {
+  const idx = activeDialogStack.lastIndexOf(id);
+  if (idx !== -1) {
+    activeDialogStack.splice(idx, 1);
+  }
+}
+
+export function isTopDialog(id: string): boolean {
+  return activeDialogStack.length > 0 && activeDialogStack[activeDialogStack.length - 1] === id;
+}
+
+const NON_TEXT_BINARY_EXTENSIONS = new Set([
+  'zip',
+  'dmg',
+  'pkg',
+  'iso',
+  'tar',
+  'gz',
+  'tgz',
+  'bz2',
+  'xz',
+  'zst',
+  '7z',
+  'rar',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'avif',
+  'bmp',
+  'ico',
+  'icns',
+  'heic',
+  'heif',
+  'tiff',
+  'tif',
+  'mp3',
+  'wav',
+  'flac',
+  'aac',
+  'ogg',
+  'm4a',
+  'mp4',
+  'mov',
+  'mkv',
+  'avi',
+  'webm',
+  'pdf',
+  'exe',
+  'dll',
+  'dylib',
+  'so',
+  'a',
+  'o',
+  'class',
+  'jar',
+  'wasm',
+  'appimage',
+  'deb',
+  'rpm',
+  'xlsx',
+  'xls',
+  'docx',
+  'doc',
+  'pptx',
+  'ppt',
+  'ttf',
+  'otf',
+  'woff',
+  'woff2',
+  'sqlite',
+  'sqlite3',
+  'db',
+]);
+
+export function isEditablePlainTextCandidate(entry: FileEntry | null | undefined): boolean {
+  if (!entry || entry.isDir || entry.isAppBundle) return false;
+  const ext = (entry.extension || '').toLowerCase();
+  if (!ext) return true; // dotfiles / Makefile / Dockerfile / LICENSE / plain files
+  return !NON_TEXT_BINARY_EXTENSIONS.has(ext);
+}
+
 /* ==================== Shared Stationary & Draggable Dialog Frame ==================== */
 const DraggableDialogFrame: React.FC<{
   title: string;
@@ -780,6 +867,7 @@ export const ExplorerContextMenu: React.FC<{
   onClose: () => void;
   onOpenItem: (entry: FileEntry) => void;
   onQuickLook?: () => void;
+  onEditTextFile?: (entry: FileEntry) => void;
   onOpenInNewTab: (path: string) => void;
   onShowPackageContents: (path: string) => void;
   onTogglePin: (entry: FileEntry) => void;
@@ -961,6 +1049,20 @@ export const ExplorerContextMenu: React.FC<{
               >
                 <span>{zh ? `快速查看 “${entry.name}”` : `Quick Look "${entry.name}"`}</span>
                 <span className="menu-shortcut">Space</span>
+              </button>
+            )}
+
+            {props.onEditTextFile && isEditablePlainTextCandidate(entry) && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => {
+                  props.onEditTextFile?.(entry);
+                  props.onClose();
+                }}
+              >
+                <span>{t.editTextFile}</span>
+                <span className="menu-shortcut">Ctrl+Shift+E</span>
               </button>
             )}
 

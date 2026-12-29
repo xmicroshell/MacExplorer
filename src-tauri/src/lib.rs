@@ -1,13 +1,14 @@
 use macexplorer_core::{
     self as core, BatchUndoCheck, ConflictStrategy, CopyRedoItem, CopyUndoItem, CreateUndoCheck,
     DefaultFileViewerStatus, DirectoryListing, DriveInfo, ExtractZipResult, FileChecksums,
-    FileEntry, FilePreview, ItemProperties, RedoCopyBatchResult, SearchQuery, SubfolderItem,
-    SystemOverview, TerminalAppInfo, TransferResult, TransferredPair, TrashResult,
-    UndoCopyBatchResult, UndoTargetSnapshot, UpdateCheckResult, UpdateInstallResult,
+    FileEntry, FilePreview, FsChangeEvent, ItemProperties, RedoCopyBatchResult, SearchQuery,
+    SubfolderItem, SystemOverview, TerminalAppInfo, TextDocumentPayload, TransferResult,
+    TransferredPair, TrashResult, UndoCopyBatchResult, UndoTargetSnapshot, UpdateCheckResult,
+    UpdateInstallResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{
     menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID},
@@ -171,6 +172,46 @@ fn preview_file(path: String) -> Result<FilePreview, String> {
 }
 
 #[tauri::command]
+fn read_text_file(path: String) -> Result<TextDocumentPayload, String> {
+    core::read_text_file(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_text_file(
+    path: String,
+    content: String,
+    line_ending: Option<String>,
+) -> Result<FileEntry, String> {
+    core::save_text_file(&path, &content, line_ending.as_deref()).map_err(|e| e.to_string())
+}
+
+#[derive(Default)]
+struct WatcherState {
+    watcher: OnceLock<core::DirectoryWatcher>,
+}
+
+#[tauri::command]
+fn watch_directories(
+    app: AppHandle,
+    state: State<'_, WatcherState>,
+    paths: Vec<String>,
+) -> Result<Value, String> {
+    let watcher = state.watcher.get_or_init(|| {
+        let app_for_cb = app.clone();
+        core::DirectoryWatcher::new(move |changed_paths| {
+            let _ = app_for_cb.emit(
+                "explorer://fs-changed",
+                &FsChangeEvent {
+                    paths: changed_paths,
+                },
+            );
+        })
+    });
+    watcher.set_watched_directories(&paths);
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
 fn get_properties(path: String) -> Result<ItemProperties, String> {
     core::get_properties(&path).map_err(|e| e.to_string())
 }
@@ -322,11 +363,19 @@ pub(crate) fn handle_incoming_reveal(
         }
 
         // If the user restored macOS Finder as default viewer, an already-running third-party app
-        // (such as VS Code) may still hold a cached in-memory NSFileViewer value until it restarts.
-        // Forward directly to Finder so "Reveal in Finder" immediately opens Finder without needing a restart.
+        // (such as VS Code or Edge) may still hold a cached in-memory NSFileViewer value until it restarts.
+        // Forward directly to Finder so reveal/open immediately opens Finder without needing a restart.
         #[cfg(target_os = "macos")]
         if from_external_apple_event && !core::is_macexplorer_default_file_viewer() {
-            let _ = core::reveal_paths_in_finder(&cleaned);
+            if !select_in_parent
+                && cleaned
+                    .iter()
+                    .all(|p| std::path::Path::new(p).is_dir())
+            {
+                let _ = core::open_folders_in_finder(&cleaned);
+            } else {
+                let _ = core::reveal_paths_in_finder(&cleaned);
+            }
             return;
         }
 
@@ -469,22 +518,28 @@ mod macos_ae {
             if let Some(mgr_cls) = AnyClass::get(c"NSAppleEventManager") {
                 let mgr: *mut AnyObject = msg_send![mgr_cls, sharedAppleEventManager];
                 if !mgr.is_null() {
-                    // kAEMiscStandards ('misc' = 0x6d697363) / kAEMakeObjectsVisible ('mvis' = 0x6d766973)
-                    let _: () = msg_send![
-                        mgr,
-                        setEventHandler: &*handler,
-                        andSelector: sel!(handleRevealAppleEvent:withReplyEvent:),
-                        forEventClass: 0x6d697363_u32,
-                        andEventID: 0x6d766973_u32
+                    // Cover all reveal & select AppleEvents sent by NSWorkspace, Chromium/Edge, Electron, and Finder suites:
+                    // Classes: 'misc' (0x6d697363), 'fndr' (0x666e6472), 'FNDR' (0x464e4452)
+                    // IDs:     'mvis' (0x6d766973), 'slct' (0x736c6374), 'selo' (0x73656c6f)
+                    let event_pairs: &[(u32, u32)] = &[
+                        (0x6d697363, 0x6d766973), // 'misc' / 'mvis' (kAEMiscStandards / kAEMakeObjectsVisible)
+                        (0x6d697363, 0x736c6374), // 'misc' / 'slct' (kAEMiscStandards / kAESelect)
+                        (0x666e6472, 0x6d766973), // 'fndr' / 'mvis' (kAEFinderSuite / kAEMakeObjectsVisible)
+                        (0x666e6472, 0x736c6374), // 'fndr' / 'slct' (kAEFinderSuite / kAESelect)
+                        (0x666e6472, 0x73656c6f), // 'fndr' / 'selo' (kAEFinderSuite / select-open)
+                        (0x464e4452, 0x6d766973), // 'FNDR' / 'mvis' (kAEFinderEvents / kAEMakeObjectsVisible)
+                        (0x464e4452, 0x736c6374), // 'FNDR' / 'slct' (kAEFinderEvents / kAESelect)
+                        (0x464e4452, 0x73656c6f), // 'FNDR' / 'selo' (kAEFinderEvents / select-open)
                     ];
-                    // kAEFinderSuite ('fndr' = 0x666e6472) / kAEMakeObjectsVisible ('mvis' = 0x6d766973)
-                    let _: () = msg_send![
-                        mgr,
-                        setEventHandler: &*handler,
-                        andSelector: sel!(handleRevealAppleEvent:withReplyEvent:),
-                        forEventClass: 0x666e6472_u32,
-                        andEventID: 0x6d766973_u32
-                    ];
+                    for &(ev_class, ev_id) in event_pairs {
+                        let _: () = msg_send![
+                            mgr,
+                            setEventHandler: &*handler,
+                            andSelector: sel!(handleRevealAppleEvent:withReplyEvent:),
+                            forEventClass: ev_class,
+                            andEventID: ev_id
+                        ];
+                    }
                 }
             }
             // Keep singleton alive for the entire process lifetime
@@ -1344,6 +1399,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(RevealState::default())
         .manage(MenuLocaleState::default())
+        .manage(WatcherState::default())
         .menu(build_native_app_menu)
         .on_menu_event(|app_handle, event| {
             let id = event.id().as_ref();
@@ -1422,6 +1478,9 @@ pub fn run() {
             empty_trash,
             set_readonly,
             preview_file,
+            read_text_file,
+            save_text_file,
+            watch_directories,
             get_properties,
             compute_checksums,
             compress_to_zip,

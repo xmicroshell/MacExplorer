@@ -2,11 +2,13 @@ pub mod fs_ops;
 pub mod inspect;
 pub mod models;
 pub mod updater;
+pub mod watcher;
 
 pub use fs_ops::*;
 pub use inspect::*;
 pub use models::*;
 pub use updater::*;
+pub use watcher::*;
 
 #[cfg(test)]
 mod tests {
@@ -956,5 +958,90 @@ mod tests {
         let linux_x64 = select_compatible_asset(&assets, "linux", "x86_64", true).unwrap();
         assert_eq!(linux_x64.0, "MacExplorer_0.2.0_amd64.AppImage");
         assert!(select_compatible_asset(&assets, "linux", "aarch64", true).is_none());
+    }
+
+    #[test]
+    fn test_read_and_save_text_file_preserves_bom_crlf_permissions_and_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let base = std::env::temp_dir().join(format!("macexplorer_ut_editor_{}", now_ms()));
+        fs::create_dir_all(&base).unwrap();
+
+        // 1. UTF-8 BOM + CRLF preservation & executable mode preservation
+        let crlf_path = base.join("LAKE资产.txt");
+        let mut raw_bytes = vec![0xEF, 0xBB, 0xBF];
+        raw_bytes.extend_from_slice("第一行\r\n第二行: 100\r\n".as_bytes());
+        fs::write(&crlf_path, &raw_bytes).unwrap();
+        fs::set_permissions(&crlf_path, fs::Permissions::from_mode(0o750)).unwrap();
+
+        let doc = read_text_file(&crlf_path.to_string_lossy()).unwrap();
+        assert_eq!(doc.encoding, "UTF-8 with BOM");
+        assert!(doc.has_bom);
+        assert_eq!(doc.line_ending, "CRLF");
+        assert_eq!(doc.content, "第一行\n第二行: 100\n");
+        assert!(!doc.readonly && !doc.is_binary);
+
+        // Edit via symlink -> must update target file, preserve symlink, BOM, CRLF, and 0o750 mode!
+        let link_path = base.join("link_lake.txt");
+        symlink(&crlf_path, &link_path).unwrap();
+
+        let saved_entry = save_text_file(
+            &link_path.to_string_lossy(),
+            "第一行\n第二行: 200\n第三行\n",
+            Some("CRLF"),
+        )
+        .unwrap();
+        assert!(saved_entry.is_symlink);
+
+        let disk_bytes = fs::read(&crlf_path).unwrap();
+        assert!(disk_bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+        assert_eq!(
+            std::str::from_utf8(&disk_bytes[3..]).unwrap(),
+            "第一行\r\n第二行: 200\r\n第三行\r\n"
+        );
+        let mode = fs::metadata(&crlf_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o750);
+
+        // 2. Binary file guard marks is_binary = true and refuses save
+        let bin_path = base.join("sample.bin");
+        fs::write(&bin_path, [0x89, b'P', b'N', b'G', 0x00, 0x01, 0x02]).unwrap();
+        let bin_doc = read_text_file(&bin_path.to_string_lossy()).unwrap();
+        assert!(bin_doc.is_binary && bin_doc.readonly);
+        assert!(save_text_file(&bin_path.to_string_lossy(), "corrupt", Some("LF")).is_err());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_directory_watcher_detects_external_file_creation() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let base = std::env::temp_dir().join(format!("macexplorer_ut_watch_{}", now_ms()));
+        fs::create_dir_all(&base).unwrap();
+        let base_str = base.to_string_lossy().to_string();
+
+        let (tx, rx) = mpsc::channel::<Vec<String>>();
+        let watcher = DirectoryWatcher::new(move |paths| {
+            let _ = tx.send(paths);
+        });
+        watcher.set_watched_directories(std::slice::from_ref(&base_str));
+
+        // Give OS watcher registration a brief moment, then externally create `events.jsonl`
+        std::thread::sleep(Duration::from_millis(40));
+        fs::write(base.join("events.jsonl"), "{\"event\":\"created\"}\n").unwrap();
+
+        let notified = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("watcher should report external file creation within 2s");
+        assert!(
+            notified.iter().any(|p| p == &base_str),
+            "expected watched directory {} in {:?}",
+            base_str,
+            notified
+        );
+
+        drop(watcher);
+        let _ = fs::remove_dir_all(&base);
     }
 }

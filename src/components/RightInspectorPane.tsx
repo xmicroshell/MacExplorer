@@ -17,6 +17,7 @@ interface RightInspectorPaneProps {
   onOpenProperties: () => void;
   onCopyPath: () => void;
   onActivateItem: (entry: FileEntry) => void;
+  onEditTextFile?: (entry: FileEntry) => void;
 }
 
 export const RightInspectorPane: React.FC<RightInspectorPaneProps> = ({
@@ -31,6 +32,7 @@ export const RightInspectorPane: React.FC<RightInspectorPaneProps> = ({
   onOpenProperties,
   onCopyPath,
   onActivateItem,
+  onEditTextFile,
 }) => {
   const t = getStrings(language);
   const [preview, setPreview] = useState<FilePreview | null>(null);
@@ -216,12 +218,23 @@ export const RightInspectorPane: React.FC<RightInspectorPaneProps> = ({
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
+                    alignItems: 'center',
                     fontSize: 11,
                     color: 'var(--text-muted)',
+                    marginBottom: 6,
                   }}
                 >
-                  <span>UTF-8 ({preview.language || 'text'})</span>
-                  <span>{preview.lineCount ?? 0} lines</span>
+                  <span>UTF-8 ({preview.language || 'text'}) · {preview.lineCount ?? 0} lines</span>
+                  {onEditTextFile && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ minHeight: 22, padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => onEditTextFile(item)}
+                    >
+                      {t.editTextFile}
+                    </button>
+                  )}
                 </div>
                 <pre className="preview-code-box">{preview.textContent}</pre>
               </>

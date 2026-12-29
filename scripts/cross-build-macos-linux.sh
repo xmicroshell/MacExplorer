@@ -99,7 +99,7 @@ export SDKROOT="${SDK_DIR}"
 export MACOSX_DEPLOYMENT_TARGET="${MIN_MACOS}"
 export PATH="${RUST_LLD_DIR}:${PATH}"
 
-COMMON_DARWIN_LINK_FLAGS="-C link-arg=-syslibroot -C link-arg=${SDKROOT} -L native=${SDKROOT}/usr/lib -L framework=${SDKROOT}/System/Library/Frameworks -l framework=WebKit -l framework=AppKit -l framework=Foundation -l framework=QuickLookUI -l framework=Quartz -l framework=CoreGraphics -l framework=CoreServices -l framework=Carbon -l framework=Security -l framework=IOKit"
+COMMON_DARWIN_LINK_FLAGS="-C link-arg=-syslibroot -C link-arg=${SDKROOT} -L native=${SDKROOT}/usr/lib -L framework=${SDKROOT}/System/Library/Frameworks -l framework=WebKit -l framework=AppKit -l framework=Foundation -l framework=CoreFoundation -l framework=QuickLookUI -l framework=Quartz -l framework=CoreGraphics -l framework=CoreServices -l framework=Carbon -l framework=Security -l framework=IOKit"
 
 # Target-scoped C/ObjC toolchain env (leaves Linux host build.rs / proc-macros untouched)
 export CC_aarch64_apple_darwin="${CLANG_BIN}"

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { explorerApi, isTauriRuntime } from './api/bridge';
+import { explorerApi, isTauriRuntime, subscribeFsChanges } from './api/bridge';
 import type {
   BreadcrumbSegment,
   ClipboardState,
@@ -31,6 +31,7 @@ import {
   ContextMenuState,
   ExplorerContextMenu,
   ExtractZipModal,
+  isEditablePlainTextCandidate,
   PropertiesModal,
   QuickLookModal,
   UnifiedSettingsModal,
@@ -38,6 +39,7 @@ import {
 } from './components/ModalsAndMenus';
 import { NavigationPane } from './components/NavigationPane';
 import { RightInspectorPane } from './components/RightInspectorPane';
+import { TextEditorModal } from './components/TextEditorModal';
 import { TopChrome } from './components/TopChrome';
 import { WorkspaceViews } from './components/WorkspaceViews';
 import { CmdIcon } from './icons/FluentIcons';
@@ -227,6 +229,7 @@ export const App: React.FC = () => {
     onConfirm: () => void;
   } | null>(null);
   const [extractZipTarget, setExtractZipTarget] = useState<FileEntry | null>(null);
+  const [editingEntry, setEditingEntry] = useState<FileEntry | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [closeLastTabPromptOpen, setCloseLastTabPromptOpen] = useState(false);
@@ -248,12 +251,18 @@ export const App: React.FC = () => {
     dirPath: string;
     selectPaths: string[];
   } | null>(null);
+  const rawEntriesRef = useRef<FileEntry[]>([]);
+  rawEntriesRef.current = rawEntries;
+  const renamingPathRef = useRef<string | null>(null);
+  renamingPathRef.current = renamingPath;
+  const deferredWatchRefreshRef = useRef<boolean>(false);
 
   const isAnyModalOpen = Boolean(
     settingsOpen ||
       updateModalOpen ||
       closeLastTabPromptOpen ||
       quickLookModalOpen ||
+      editingEntry ||
       propertiesPath ||
       pendingConflict ||
       extractZipTarget ||
@@ -414,8 +423,27 @@ export const App: React.FC = () => {
     return allowed;
   }, []);
 
+  const entriesSnapshotEqual = useCallback((a: FileEntry[], b: FileEntry[]): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i];
+      const y = b[i];
+      if (
+        x.path !== y.path ||
+        x.size !== y.size ||
+        x.modifiedMs !== y.modifiedMs ||
+        x.inode !== y.inode ||
+        x.isReadonly !== y.isReadonly ||
+        x.isDir !== y.isDir
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }, []);
+
   const loadActiveView = useCallback(
-    async (opts?: { silentFallback?: boolean }): Promise<Set<string> | null> => {
+    async (opts?: { silentFallback?: boolean; silent?: boolean }): Promise<Set<string> | null> => {
       if (!activeTab) return null;
       const reqSeq = ++viewLoadSeqRef.current;
       const reqTabId = activeTab.id;
@@ -424,6 +452,7 @@ export const App: React.FC = () => {
 
       const loc = activeTab.location;
       const q = activeTab.searchQuery.trim();
+      const isSilent = Boolean(opts?.silent);
 
       const recoverToExistingAncestor = async (
         failedPath: string,
@@ -487,12 +516,14 @@ export const App: React.FC = () => {
       };
 
       try {
-        explorerApi
-          .listTrash()
-          .then((tr) => {
-            if (!isStale()) setTrashCount(tr.length);
-          })
-          .catch(() => {});
+        if (!isSilent) {
+          explorerApi
+            .listTrash()
+            .then((tr) => {
+              if (!isStale()) setTrashCount(tr.length);
+            })
+            .catch(() => {});
+        }
 
         if (q) {
           const searchRoot = loc.startsWith('explorer://') ? overview?.homeDir || '~' : loc;
@@ -505,8 +536,13 @@ export const App: React.FC = () => {
               categoryFilter: activeTab.searchCategory,
             });
             if (isStale()) return null;
+            if (isSilent && entriesSnapshotEqual(rawEntriesRef.current, found)) {
+              return null;
+            }
             setRawEntries(found);
-            setViewRefreshVersion((v) => v + 1);
+            if (!isSilent) {
+              setViewRefreshVersion((v) => v + 1);
+            }
             return pruneSelectionToEntries(found);
           } catch (searchErr) {
             if (!loc.startsWith('explorer://')) {
@@ -519,11 +555,14 @@ export const App: React.FC = () => {
         if (loc === 'explorer://home') {
           const rec = await explorerApi.listRecentFiles();
           if (isStale()) return null;
+          if (isSilent && entriesSnapshotEqual(rawEntriesRef.current, rec)) {
+            return null;
+          }
           setRecentFiles(rec);
           setRawEntries(rec);
           setBreadcrumbs([]);
           setParentPath(null);
-          setViewRefreshVersion((v) => v + 1);
+          if (!isSilent) setViewRefreshVersion((v) => v + 1);
           return pruneSelectionToEntries(rec);
         } else if (loc === 'explorer://this-pc') {
           const drvs = await explorerApi.listDrives();
@@ -532,25 +571,31 @@ export const App: React.FC = () => {
           setRawEntries([]);
           setBreadcrumbs([]);
           setParentPath(null);
-          setViewRefreshVersion((v) => v + 1);
+          if (!isSilent) setViewRefreshVersion((v) => v + 1);
           return pruneSelectionToEntries([]);
         } else if (loc === 'explorer://gallery') {
           const imgs = await explorerApi.listGalleryImages();
           if (isStale()) return null;
+          if (isSilent && entriesSnapshotEqual(rawEntriesRef.current, imgs)) {
+            return null;
+          }
           setGalleryImages(imgs);
           setRawEntries(imgs);
           setBreadcrumbs([]);
           setParentPath(null);
-          setViewRefreshVersion((v) => v + 1);
+          if (!isSilent) setViewRefreshVersion((v) => v + 1);
           return pruneSelectionToEntries(imgs);
         } else if (loc === 'explorer://trash') {
           const trashed = await explorerApi.listTrash();
           if (isStale()) return null;
+          if (isSilent && entriesSnapshotEqual(rawEntriesRef.current, trashed)) {
+            return null;
+          }
           setRawEntries(trashed);
           setTrashCount(trashed.length);
           setBreadcrumbs([]);
           setParentPath(null);
-          setViewRefreshVersion((v) => v + 1);
+          if (!isSilent) setViewRefreshVersion((v) => v + 1);
           return pruneSelectionToEntries(trashed);
         } else {
           try {
@@ -564,26 +609,40 @@ export const App: React.FC = () => {
               prefs.showHiddenFiles || forceIncludeHidden
             );
             if (isStale()) return null;
+
+            const pending = pendingRevealRef.current;
+            if (isSilent && !pending && entriesSnapshotEqual(rawEntriesRef.current, listing.entries)) {
+              return null;
+            }
+
             setRawEntries(listing.entries);
             setBreadcrumbs(listing.breadcrumbs);
             setParentPath(listing.parentPath);
-            setViewRefreshVersion((v) => v + 1);
+            if (!isSilent) {
+              setViewRefreshVersion((v) => v + 1);
+            }
 
             const meta = inferTabMeta(listing.path, overview?.knownFolders || []);
             setTabs((prev) =>
-              prev.map((tabItem) =>
-                tabItem.id === reqTabId
-                  ? {
-                      ...tabItem,
-                      location: listing.path,
-                      title: listing.displayName || meta.title,
-                      iconKind: meta.iconKind,
-                    }
-                  : tabItem
-              )
+              prev.map((tabItem) => {
+                if (tabItem.id !== reqTabId) return tabItem;
+                const nextTitle = listing.displayName || meta.title;
+                if (
+                  tabItem.location === listing.path &&
+                  tabItem.title === nextTitle &&
+                  tabItem.iconKind === meta.iconKind
+                ) {
+                  return tabItem;
+                }
+                return {
+                  ...tabItem,
+                  location: listing.path,
+                  title: nextTitle,
+                  iconKind: meta.iconKind,
+                };
+              })
             );
 
-            const pending = pendingRevealRef.current;
             const normLoc = loc.length > 1 ? loc.replace(/\/+$/, '') : loc;
             const normListPath =
               listing.path.length > 1 ? listing.path.replace(/\/+$/, '') : listing.path;
@@ -627,6 +686,7 @@ export const App: React.FC = () => {
       prefs.language,
       overview?.homeDir,
       overview?.knownFolders,
+      entriesSnapshotEqual,
       pruneSelectionToEntries,
       showToast,
     ]
@@ -635,6 +695,86 @@ export const App: React.FC = () => {
   useEffect(() => {
     void loadActiveView();
   }, [loadActiveView]);
+
+  const loadActiveViewRef = useRef(loadActiveView);
+  loadActiveViewRef.current = loadActiveView;
+  const activeLocationRef = useRef(activeTab?.location || '');
+  activeLocationRef.current = activeTab?.location || '';
+  const trashDirRef = useRef(overview?.trashDir || '');
+  trashDirRef.current = overview?.trashDir || '';
+
+  // Keep OS-level directory watcher synced with open tab folders (active tab prioritized first)
+  const watchedDirsKey = useMemo(() => {
+    const ordered: string[] = [];
+    const pushDir = (p: string | undefined) => {
+      if (!p || p.startsWith('explorer://')) return;
+      const norm = p.length > 1 ? p.replace(/\/+$/, '') : p;
+      if (!ordered.includes(norm)) {
+        ordered.push(norm);
+      }
+    };
+    if (activeTab?.location === 'explorer://trash' && overview?.trashDir) {
+      pushDir(overview.trashDir);
+    } else {
+      pushDir(activeTab?.location);
+    }
+    for (const tb of tabs) {
+      pushDir(tb.location);
+    }
+    return ordered.slice(0, 16).join('\n');
+  }, [activeTab?.location, overview?.trashDir, tabs]);
+
+  useEffect(() => {
+    const dirs = watchedDirsKey ? watchedDirsKey.split('\n').filter(Boolean) : [];
+    void explorerApi.watchDirectories(dirs).catch(() => {});
+  }, [watchedDirsKey]);
+
+  // Flush any watcher event that arrived while the user was typing an inline rename
+  useEffect(() => {
+    if (renamingPath === null && deferredWatchRefreshRef.current) {
+      deferredWatchRefreshRef.current = false;
+      void loadActiveViewRef.current({ silent: true, silentFallback: true });
+    }
+  }, [renamingPath]);
+
+  // Subscribe to low-overhead OS filesystem change events + window focus sync
+  useEffect(() => {
+    const normPath = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+    const triggerSilentRefreshIfSafe = () => {
+      const dragActive =
+        activeNativeDragRef.current !== null && activeNativeDragRef.current.endedAt === null;
+      if (renamingPathRef.current !== null || undoBusyRef.current || dragActive) {
+        deferredWatchRefreshRef.current = true;
+        return;
+      }
+      void loadActiveViewRef.current({ silent: true, silentFallback: true });
+    };
+
+    const unsubscribe = subscribeFsChanges((changedPaths) => {
+      const currLoc = activeLocationRef.current;
+      if (!currLoc) return;
+      const targetDir =
+        currLoc === 'explorer://trash' ? trashDirRef.current : currLoc;
+      if (!targetDir || targetDir.startsWith('explorer://')) return;
+      const normCurr = normPath(targetDir);
+      if (changedPaths.some((cp) => normPath(cp) === normCurr)) {
+        triggerSilentRefreshIfSafe();
+      }
+    });
+
+    const onWindowFocus = () => {
+      const currLoc = activeLocationRef.current;
+      if (currLoc && (!currLoc.startsWith('explorer://') || currLoc === 'explorer://trash')) {
+        triggerSilentRefreshIfSafe();
+      }
+    };
+    window.addEventListener('focus', onWindowFocus);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, []);
 
   const handleExternalRevealBatch = useCallback(
     async (batch: RevealBatch) => {
@@ -2471,7 +2611,18 @@ export const App: React.FC = () => {
         void loadActiveView();
         return;
       }
-      if (mod && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'e')) {
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
+        if (
+          selectedEntries.length === 1 &&
+          activeTab.location !== 'explorer://trash' &&
+          isEditablePlainTextCandidate(selectedEntries[0])
+        ) {
+          e.preventDefault();
+          setEditingEntry(selectedEntries[0]);
+        }
+        return;
+      }
+      if (mod && !e.shiftKey && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'e')) {
         e.preventDefault();
         setSearchFocusTrigger((n) => n + 1);
         return;
@@ -2915,6 +3066,11 @@ export const App: React.FC = () => {
                 }}
                 onCopyPath={handleCopyPath}
                 onActivateItem={handleActivateItem}
+                onEditTextFile={
+                  activeTab.location !== 'explorer://trash'
+                    ? (entry) => setEditingEntry(entry)
+                    : undefined
+                }
               />
             </>
           )}
@@ -3008,6 +3164,20 @@ export const App: React.FC = () => {
         />
       )}
 
+      {editingEntry && (
+        <TextEditorModal
+          entry={editingEntry}
+          skin={prefs.skin}
+          language={prefs.language}
+          onSaved={(updated) => {
+            setEditingEntry(updated);
+            void loadActiveView();
+          }}
+          onNotify={showToast}
+          onClose={() => setEditingEntry(null)}
+        />
+      )}
+
       {ctxMenu && (
         <ExplorerContextMenu
           language={prefs.language}
@@ -3025,6 +3195,7 @@ export const App: React.FC = () => {
           onClose={() => setCtxMenu(null)}
           onOpenItem={handleActivateItem}
           onQuickLook={handleQuickLook}
+          onEditTextFile={(entry) => setEditingEntry(entry)}
           onOpenInNewTab={(p) => handleNewTab(p)}
           onShowPackageContents={(p) => navigateTo(p)}
           onTogglePin={handleTogglePin}

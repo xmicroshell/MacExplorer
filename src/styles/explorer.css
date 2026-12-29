@@ -1713,3 +1713,688 @@ body,
   align-items: center;
   gap: 8px;
 }
+
+/* ==================== VS Code-Style Built-in Plain-Text Editor Modal ==================== */
+.vsc-editor-modal {
+  width: min(920px, 92vw);
+  height: min(640px, 86vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  outline: none;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(128, 128, 128, 0.25);
+  font-family: var(--font-ui);
+}
+
+.vsc-editor-modal.maximized {
+  width: 96vw;
+  height: 92vh;
+}
+
+.vsc-editor-modal.vsc-dark {
+  --vsc-bg: #1e1e1e;
+  --vsc-title-bg: #323233;
+  --vsc-tabbar-bg: #252526;
+  --vsc-tab-active-bg: #1e1e1e;
+  --vsc-breadcrumb-bg: #1e1e1e;
+  --vsc-gutter-bg: #1e1e1e;
+  --vsc-gutter-fg: #858585;
+  --vsc-gutter-active-fg: #c6c6c6;
+  --vsc-fg: #d4d4d4;
+  --vsc-muted: #9da5b4;
+  --vsc-border: #3c3c3c;
+  --vsc-widget-bg: #252526;
+  --vsc-input-bg: #3c3c3c;
+  --vsc-input-fg: #cccccc;
+  --vsc-input-border: #454545;
+  --vsc-focus-border: #007fd4;
+  --vsc-btn-bg: #333337;
+  --vsc-btn-hover: #3e3e42;
+  --vsc-status-bg: #007acc;
+  --vsc-status-fg: #ffffff;
+  --vsc-selection-bg: rgba(38, 79, 120, 0.72);
+  --vsc-match-bg: rgba(234, 92, 0, 0.36);
+  --vsc-match-active-bg: rgba(255, 196, 0, 0.52);
+  --vsc-match-active-border: #f59e0b;
+}
+
+.vsc-editor-modal.vsc-light {
+  --vsc-bg: #ffffff;
+  --vsc-title-bg: #dddddd;
+  --vsc-tabbar-bg: #f3f3f3;
+  --vsc-tab-active-bg: #ffffff;
+  --vsc-breadcrumb-bg: #ffffff;
+  --vsc-gutter-bg: #ffffff;
+  --vsc-gutter-fg: #237893;
+  --vsc-gutter-active-fg: #0b216f;
+  --vsc-fg: #1f2328;
+  --vsc-muted: #616161;
+  --vsc-border: #e4e4e4;
+  --vsc-widget-bg: #f3f3f3;
+  --vsc-input-bg: #ffffff;
+  --vsc-input-fg: #1f2328;
+  --vsc-input-border: #cecece;
+  --vsc-focus-border: #007acc;
+  --vsc-btn-bg: #e8e8e8;
+  --vsc-btn-hover: #dadada;
+  --vsc-status-bg: #007acc;
+  --vsc-status-fg: #ffffff;
+  --vsc-selection-bg: rgba(173, 214, 255, 0.72);
+  --vsc-match-bg: rgba(234, 92, 0, 0.25);
+  --vsc-match-active-bg: rgba(255, 188, 0, 0.48);
+  --vsc-match-active-border: #d97706;
+}
+
+.vsc-titlebar {
+  height: 34px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 12px;
+  background: var(--vsc-title-bg);
+  color: var(--vsc-fg);
+  border-bottom: 1px solid var(--vsc-border);
+  user-select: none;
+  cursor: grab;
+}
+
+.vsc-titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vsc-app-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #007acc;
+  color: #ffffff;
+}
+
+.vsc-title-filename {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vsc-titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vsc-win-btn {
+  width: 26px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vsc-fg);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.vsc-win-btn:hover {
+  background: var(--vsc-btn-hover);
+}
+
+.vsc-win-btn.close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.vsc-tabbar {
+  height: 37px;
+  min-height: 37px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 10px;
+  background: var(--vsc-tabbar-bg);
+  border-bottom: 1px solid var(--vsc-border);
+}
+
+.vsc-active-tab {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  background: var(--vsc-tab-active-bg);
+  color: var(--vsc-fg);
+  border-right: 1px solid var(--vsc-border);
+  box-shadow: inset 0 2px 0 #007acc;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.vsc-tab-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+
+.vsc-readonly-pill {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #f59e0b;
+  font-weight: 600;
+}
+
+.vsc-dirty-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vsc-fg);
+  opacity: 0.88;
+  flex-shrink: 0;
+}
+
+.vsc-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.vsc-tool-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--vsc-border);
+  background: var(--vsc-btn-bg);
+  color: var(--vsc-fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vsc-tool-btn.compact {
+  padding: 0 6px;
+}
+
+.vsc-tool-btn:hover:not(:disabled) {
+  background: var(--vsc-btn-hover);
+}
+
+.vsc-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vsc-tool-btn.active {
+  border-color: var(--vsc-focus-border);
+  box-shadow: inset 0 0 0 1px var(--vsc-focus-border);
+}
+
+.vsc-tool-btn.primary {
+  background: #007acc;
+  border-color: #007acc;
+  color: #ffffff;
+}
+
+.vsc-tool-btn.primary:hover:not(:disabled) {
+  background: #0062a3;
+}
+
+.vsc-tool-btn.danger {
+  background: #c72e2e;
+  border-color: #c72e2e;
+  color: #ffffff;
+}
+
+.vsc-font-stepper {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.vsc-breadcrumbs {
+  height: 23px;
+  min-height: 23px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  background: var(--vsc-breadcrumb-bg);
+  color: var(--vsc-muted);
+  border-bottom: 1px solid var(--vsc-border);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vsc-warning-banner {
+  padding: 6px 14px;
+  font-size: 12px;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--vsc-fg);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.vsc-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--vsc-bg);
+  color: var(--vsc-fg);
+  display: flex;
+  flex-direction: column;
+}
+
+.vsc-center-placeholder {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--vsc-muted);
+  font-size: 13px;
+}
+
+.vsc-center-placeholder.error {
+  color: #ef4444;
+}
+
+.vsc-editor-surface {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
+}
+
+.vsc-gutter {
+  flex: 0 0 auto;
+  overflow: hidden;
+  padding: 10px 10px 10px 8px;
+  background: var(--vsc-gutter-bg);
+  color: var(--vsc-gutter-fg);
+  border-right: 1px solid var(--vsc-border);
+  text-align: right;
+  user-select: none;
+}
+
+.vsc-gutter-line {
+  padding-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vsc-gutter-line.active {
+  color: var(--vsc-gutter-active-fg);
+  font-weight: 600;
+}
+
+.vsc-canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background: var(--vsc-bg);
+}
+
+.vsc-textarea,
+.vsc-highlight-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 10px 14px 48px 14px;
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  resize: none;
+  font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
+  letter-spacing: 0;
+  overflow-y: scroll;
+}
+
+.vsc-textarea {
+  background: transparent;
+  color: var(--vsc-fg);
+  caret-color: var(--vsc-fg);
+  z-index: 2;
+}
+
+.vsc-textarea::selection {
+  background: var(--vsc-selection-bg);
+}
+
+.vsc-textarea.nowrap,
+.vsc-highlight-backdrop.nowrap {
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.vsc-textarea.wrap,
+.vsc-highlight-backdrop.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+}
+
+.vsc-highlight-backdrop {
+  z-index: 1;
+  color: transparent;
+  pointer-events: none;
+}
+
+.vsc-match-mark {
+  background: var(--vsc-match-bg);
+  color: transparent;
+  border-radius: 2px;
+}
+
+.vsc-match-mark.active {
+  background: var(--vsc-match-active-bg);
+  box-shadow: 0 0 0 1px var(--vsc-match-active-border);
+}
+
+.vsc-wrap-mirror {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  padding: 0 14px;
+  box-sizing: border-box;
+  font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.vsc-wrap-mirror-line {
+  min-height: 1em;
+}
+
+/* VS Code Floating Find & Replace Widget */
+.vsc-find-widget {
+  position: absolute;
+  top: 6px;
+  right: 20px;
+  z-index: 12;
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 8px;
+  background: var(--vsc-widget-bg);
+  border: 1px solid var(--vsc-border);
+  border-left: 3px solid #007acc;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.vsc-find-expander {
+  width: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vsc-fg);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+}
+
+.vsc-find-expander:hover {
+  background: var(--vsc-btn-hover);
+}
+
+.vsc-find-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vsc-find-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vsc-find-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 7px;
+  background: var(--vsc-input-bg);
+  border: 1px solid var(--vsc-input-border);
+  border-radius: 4px;
+  min-width: 224px;
+}
+
+.vsc-find-input-wrap:focus-within {
+  border-color: var(--vsc-focus-border);
+}
+
+.vsc-find-input-wrap.invalid {
+  border-color: #ef4444;
+}
+
+.vsc-find-input {
+  flex: 1;
+  min-width: 120px;
+  height: 23px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--vsc-input-fg);
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+
+.vsc-opt-toggle {
+  height: 20px;
+  min-width: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vsc-muted);
+  font-size: 11px;
+  font-family: 'SF Mono', 'Menlo', monospace;
+  cursor: pointer;
+}
+
+.vsc-opt-toggle:hover {
+  color: var(--vsc-fg);
+  background: var(--vsc-btn-hover);
+}
+
+.vsc-opt-toggle.on {
+  color: #ffffff;
+  background: #007acc;
+  border-color: #007acc;
+}
+
+.vsc-match-count {
+  min-width: 58px;
+  font-size: 11.5px;
+  color: var(--vsc-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.vsc-match-count.empty {
+  color: #ef4444;
+}
+
+.vsc-icon-btn {
+  width: 23px;
+  height: 23px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vsc-fg);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.vsc-icon-btn:hover:not(:disabled) {
+  background: var(--vsc-btn-hover);
+}
+
+.vsc-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.vsc-replace-btn {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--vsc-border);
+  background: var(--vsc-btn-bg);
+  color: var(--vsc-fg);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.vsc-replace-btn:hover:not(:disabled) {
+  background: var(--vsc-btn-hover);
+}
+
+.vsc-replace-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Go to Line Overlay */
+.vsc-goto-overlay {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  width: min(360px, 82%);
+  padding: 6px;
+  background: var(--vsc-widget-bg);
+  border: 1px solid var(--vsc-focus-border);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+}
+
+.vsc-input {
+  width: 100%;
+  height: 27px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  border: 1px solid var(--vsc-input-border);
+  background: var(--vsc-input-bg);
+  color: var(--vsc-input-fg);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.vsc-input:focus {
+  border-color: var(--vsc-focus-border);
+}
+
+/* Unsaved Changes Prompt */
+.vsc-confirm-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vsc-confirm-card {
+  width: min(410px, 88%);
+  padding: 16px 18px;
+  border-radius: 8px;
+  background: var(--vsc-widget-bg);
+  border: 1px solid var(--vsc-border);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vsc-confirm-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--vsc-fg);
+}
+
+.vsc-confirm-desc {
+  font-size: 12px;
+  color: var(--vsc-muted);
+}
+
+.vsc-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* VS Code Bottom Status Bar */
+.vsc-statusbar {
+  height: 24px;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px;
+  background: var(--vsc-status-bg);
+  color: var(--vsc-status-fg);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.vsc-statusbar-left,
+.vsc-statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vsc-status-item {
+  white-space: nowrap;
+}
+
+.vsc-status-item.dim {
+  opacity: 0.86;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vsc-status-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vsc-status-fg);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vsc-status-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+

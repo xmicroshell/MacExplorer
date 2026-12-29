@@ -14,11 +14,42 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
+use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
+struct ServerWatcherHub {
+    watcher: core::DirectoryWatcher,
+    tx: broadcast::Sender<(u64, Vec<String>)>,
+    seq: AtomicU64,
+}
+
+static WATCHER_HUB: OnceLock<ServerWatcherHub> = OnceLock::new();
+
+fn watcher_hub() -> &'static ServerWatcherHub {
+    WATCHER_HUB.get_or_init(|| {
+        let (tx, _) = broadcast::channel::<(u64, Vec<String>)>(64);
+        let tx_cb = tx.clone();
+        let watcher = core::DirectoryWatcher::new(move |paths| {
+            if let Some(hub) = WATCHER_HUB.get() {
+                let next_seq = hub.seq.fetch_add(1, Ordering::AcqRel) + 1;
+                let _ = tx_cb.send((next_seq, paths));
+            }
+        });
+        ServerWatcherHub {
+            watcher,
+            tx,
+            seq: AtomicU64::new(0),
+        }
+    })
+}
+
 #[tokio::main]
 async fn main() {
+    let _ = watcher_hub();
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -35,6 +66,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/api/health", get(health_handler))
+        .route("/api/wait-fs-change", get(wait_fs_change_handler))
         .route("/api/invoke/:cmd", get(invoke_get_handler).post(invoke_handler))
         .route("/api/raw", get(raw_file_handler))
         .route("/api/download-macos-bundle", get(download_bundle_handler))
@@ -51,6 +83,18 @@ async fn main() {
 
 async fn health_handler() -> Json<Value> {
     Json(json!({ "ok": true, "engine": "macexplorer-core (Rust)" }))
+}
+
+async fn wait_fs_change_handler() -> Json<Value> {
+    let hub = watcher_hub();
+    let mut rx = hub.tx.subscribe();
+    match tokio::time::timeout(Duration::from_secs(25), rx.recv()).await {
+        Ok(Ok((seq, paths))) => Json(json!({ "seq": seq, "paths": paths })),
+        _ => Json(json!({
+            "seq": hub.seq.load(Ordering::Acquire),
+            "paths": Vec::<String>::new()
+        })),
+    }
 }
 
 fn ok_json<T: serde::Serialize>(val: T) -> Response {
@@ -364,6 +408,36 @@ fn dispatch_command(cmd: &str, payload: Value) -> Response {
                 Ok(v) => ok_json(v),
                 Err(e) => err_json(StatusCode::BAD_REQUEST, e),
             }
+        }
+        "read_text_file" => {
+            let args: PathArgs = serde_json::from_value(payload).unwrap_or_default();
+            match core::read_text_file(&args.path.unwrap_or_default()) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_json(StatusCode::BAD_REQUEST, e),
+            }
+        }
+        "save_text_file" => {
+            let path = payload
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let content = payload
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let line_ending = payload.get("lineEnding").and_then(|v| v.as_str());
+            match core::save_text_file(path, content, line_ending) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_json(StatusCode::BAD_REQUEST, e),
+            }
+        }
+        "watch_directories" => {
+            let paths: Vec<String> = payload
+                .get("paths")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            watcher_hub().watcher.set_watched_directories(&paths);
+            ok_json(json!({ "ok": true }))
         }
         "get_properties" => {
             let args: PathArgs = serde_json::from_value(payload).unwrap_or_default();

@@ -407,3 +407,21 @@ export interface UpdateInstallResult {
   installedPath: string;
   version: string;
 }
+
+export interface TextDocumentPayload {
+  path: string;
+  name: string;
+  content: string;
+  encoding: string;
+  hasBom: boolean;
+  lineEnding: 'LF' | 'CRLF' | string;
+  language: string;
+  size: number;
+  modifiedMs: number | null;
+  readonly: boolean;
+  isBinary: boolean;
+}
+
+export interface FsChangeEvent {
+  paths: string[];
+}

@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type {
   BatchUndoCheck,
   ConflictStrategy,
@@ -12,12 +13,14 @@ import type {
   FileChecksums,
   FileEntry,
   FilePreview,
+  FsChangeEvent,
   ItemProperties,
   RedoCopyBatchResult,
   RevealBatch,
   SubfolderItem,
   SystemOverview,
   TerminalAppInfo,
+  TextDocumentPayload,
   TransferResult,
   TransferredPair,
   TrashResult,
@@ -35,11 +38,19 @@ async function callBackend<T>(cmd: string, args: Record<string, unknown> = {}): 
   if (isTauriRuntime()) {
     return tauriInvoke<T>(cmd, args);
   }
-  const qs = encodeURIComponent(JSON.stringify(args));
-  const res = await fetch(`/api/invoke/${cmd}?p=${qs}`, {
-    method: 'GET',
-    cache: 'no-store',
-  });
+  const serialized = JSON.stringify(args);
+  const usePost = cmd === 'save_text_file' || serialized.length > 1400;
+  const res = usePost
+    ? await fetch(`/api/invoke/${cmd}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: serialized,
+        cache: 'no-store',
+      })
+    : await fetch(`/api/invoke/${cmd}?p=${encodeURIComponent(serialized)}`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
   const text = await res.text();
   let data: unknown = null;
   try {
@@ -67,6 +78,66 @@ export function getRawFileUrl(filePath: string, cacheBust?: string | number): st
   }
   const sep = base.includes('?') ? '&' : '?';
   return `${base}${sep}v=${encodeURIComponent(String(cacheBust))}`;
+}
+
+export function subscribeFsChanges(onChanged: (paths: string[]) => void): () => void {
+  let disposed = false;
+
+  if (isTauriRuntime()) {
+    let unlistenFn: (() => void) | null = null;
+    listen<FsChangeEvent>('explorer://fs-changed', (ev) => {
+      if (!disposed && ev.payload?.paths?.length) {
+        onChanged(ev.payload.paths);
+      }
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlistenFn = fn;
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+
+    return () => {
+      disposed = true;
+      if (unlistenFn) unlistenFn();
+    };
+  }
+
+  // Web preview fallback: zero-CPU server long-polling against /api/wait-fs-change
+  let abortCtrl: AbortController | null = null;
+  void (async () => {
+    while (!disposed) {
+      abortCtrl = new AbortController();
+      try {
+        const res = await fetch('/api/wait-fs-change', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: abortCtrl.signal,
+        });
+        if (disposed) break;
+        if (res.ok) {
+          const data = (await res.json()) as { paths?: string[] };
+          if (!disposed && Array.isArray(data.paths) && data.paths.length > 0) {
+            onChanged(data.paths);
+          }
+        } else {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      } catch {
+        if (disposed) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  })();
+
+  return () => {
+    disposed = true;
+    abortCtrl?.abort();
+  };
 }
 
 export const explorerApi = {
@@ -134,6 +205,11 @@ export const explorerApi = {
   setReadonly: (path: string, readonly: boolean) =>
     callBackend<FileEntry>('set_readonly', { path, readonly }),
   previewFile: (path: string) => callBackend<FilePreview>('preview_file', { path }),
+  readTextFile: (path: string) => callBackend<TextDocumentPayload>('read_text_file', { path }),
+  saveTextFile: (path: string, content: string, lineEnding?: string) =>
+    callBackend<FileEntry>('save_text_file', { path, content, lineEnding }),
+  watchDirectories: (paths: string[]) =>
+    callBackend<{ ok: boolean }>('watch_directories', { paths }),
   getProperties: (path: string) => callBackend<ItemProperties>('get_properties', { path }),
   computeChecksums: (path: string) => callBackend<FileChecksums>('compute_checksums', { path }),
   compressToZip: (sources: string[], destZip?: string) =>

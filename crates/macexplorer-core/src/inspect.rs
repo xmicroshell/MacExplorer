@@ -1496,24 +1496,287 @@ pub fn open_in_terminal(raw_path: &str, terminal_app: Option<&str>) -> ExplorerR
     }
 }
 
-pub fn get_default_file_viewer_status() -> ExplorerResult<DefaultFileViewerStatus> {
+pub fn open_folders_in_finder(raw_paths: &[String]) -> ExplorerResult<String> {
+    let mut valid_paths: Vec<PathBuf> = Vec::new();
+    for raw in raw_paths {
+        let p = resolve_input_path(raw);
+        if p.exists() || p.symlink_metadata().is_ok() {
+            valid_paths.push(p);
+        }
+    }
+    if valid_paths.is_empty() {
+        let missing = raw_paths.first().cloned().unwrap_or_default();
+        return Err(ExplorerError::NotFound(missing));
+    }
+
     #[cfg(target_os = "macos")]
     {
-        let out = Command::new("/usr/bin/defaults")
-            .args(["read", "-g", "NSFileViewer"])
-            .output();
-        if let Ok(output) = out {
-            if output.status.success() {
-                let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !val.is_empty() && !val.eq_ignore_ascii_case("com.apple.finder") {
-                    let is_me = val.eq_ignore_ascii_case("com.macexplorer.explorer");
-                    return Ok(DefaultFileViewerStatus {
-                        is_mac_explorer: is_me,
-                        current_viewer: val,
-                    });
+        let _ = Command::new("/usr/bin/open")
+            .args(["-b", "com.apple.finder"])
+            .args(&valid_paths)
+            .spawn();
+        return Ok(format!(
+            "Opened {} folder(s) in macOS Finder",
+            valid_paths.len()
+        ));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = Command::new("xdg-open").arg(&valid_paths[0]).spawn();
+        Ok(format!("Opened '{}' in system file manager", valid_paths[0].display()))
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_launch_services {
+    use std::ffi::{c_char, c_void};
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::ptr;
+
+    type CFStringRef = *const c_void;
+    type CFTypeRef = *const c_void;
+    type CFAllocatorRef = *const c_void;
+    type CFIndex = isize;
+    type CFStringEncoding = u32;
+    type LSRolesMask = u32;
+    type OSStatus = i32;
+
+    const K_CF_STRING_ENCODING_UTF8: CFStringEncoding = 0x0800_0100;
+    const K_LS_ROLES_VIEWER: LSRolesMask = 0x0000_0002;
+    const K_LS_ROLES_ALL: LSRolesMask = 0xFFFF_FFFF;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFPreferencesAnyApplication: CFStringRef;
+        static kCFPreferencesCurrentUser: CFStringRef;
+        static kCFPreferencesAnyHost: CFStringRef;
+        static kCFPreferencesCurrentHost: CFStringRef;
+
+        fn CFStringCreateWithBytes(
+            alloc: CFAllocatorRef,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: CFStringEncoding,
+            is_external_representation: u8,
+        ) -> CFStringRef;
+        fn CFStringGetCString(
+            the_string: CFStringRef,
+            buffer: *mut c_char,
+            buffer_size: CFIndex,
+            encoding: CFStringEncoding,
+        ) -> u8;
+        fn CFRelease(cf: CFTypeRef);
+        fn CFPreferencesSetValue(
+            key: CFStringRef,
+            value: CFTypeRef,
+            application_id: CFStringRef,
+            user_name: CFStringRef,
+            host_name: CFStringRef,
+        );
+        fn CFPreferencesSynchronize(
+            application_id: CFStringRef,
+            user_name: CFStringRef,
+            host_name: CFStringRef,
+        ) -> u8;
+    }
+
+    #[link(name = "CoreServices", kind = "framework")]
+    extern "C" {
+        fn LSCopyDefaultRoleHandlerForContentType(
+            in_content_type: CFStringRef,
+            in_role: LSRolesMask,
+        ) -> CFStringRef;
+        fn LSSetDefaultRoleHandlerForContentType(
+            in_content_type: CFStringRef,
+            in_role: LSRolesMask,
+            in_handler_bundle_id: CFStringRef,
+        ) -> OSStatus;
+    }
+
+    struct CfStr(CFStringRef);
+
+    impl CfStr {
+        fn new(s: &str) -> Option<Self> {
+            let ptr = unsafe {
+                CFStringCreateWithBytes(
+                    ptr::null(),
+                    s.as_ptr(),
+                    s.len() as CFIndex,
+                    K_CF_STRING_ENCODING_UTF8,
+                    0,
+                )
+            };
+            if ptr.is_null() {
+                None
+            } else {
+                Some(Self(ptr))
+            }
+        }
+    }
+
+    impl Drop for CfStr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn current_app_bundle_path() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let mut cur = exe.as_path();
+        while let Some(parent) = cur.parent() {
+            if let Some(ext) = parent.extension().and_then(|e| e.to_str()) {
+                if ext.eq_ignore_ascii_case("app") {
+                    return Some(parent.to_path_buf());
+                }
+            }
+            cur = parent;
+        }
+        None
+    }
+
+    pub fn ensure_current_bundle_registered() {
+        let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+        if let Some(bundle) = current_app_bundle_path() {
+            let _ = Command::new(lsregister).arg("-f").arg(bundle).status();
+        }
+    }
+
+    pub fn query_folder_role_handler() -> Option<String> {
+        let uti = CfStr::new("public.folder")?;
+        unsafe {
+            let raw = LSCopyDefaultRoleHandlerForContentType(uti.0, K_LS_ROLES_VIEWER);
+            let raw = if raw.is_null() {
+                LSCopyDefaultRoleHandlerForContentType(uti.0, K_LS_ROLES_ALL)
+            } else {
+                raw
+            };
+            if raw.is_null() {
+                return None;
+            }
+            let mut buf = [0u8; 256];
+            let ok = CFStringGetCString(
+                raw,
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as CFIndex,
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            CFRelease(raw);
+            if ok == 0 {
+                return None;
+            }
+            let nul_pos = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            let s = String::from_utf8_lossy(&buf[..nul_pos]).trim().to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        }
+    }
+
+    pub fn apply_folder_handler_and_nsfileviewer(bundle_id: Option<&str>) {
+        if bundle_id.is_some() {
+            ensure_current_bundle_registered();
+        }
+
+        // 1. Synchronize NSFileViewer across CFPreferences global domains (AnyHost & CurrentHost)
+        if let Some(key) = CfStr::new("NSFileViewer") {
+            let val_cf = bundle_id.and_then(CfStr::new);
+            let val_ptr = val_cf.as_ref().map(|c| c.0).unwrap_or(ptr::null());
+            unsafe {
+                CFPreferencesSetValue(
+                    key.0,
+                    val_ptr,
+                    kCFPreferencesAnyApplication,
+                    kCFPreferencesCurrentUser,
+                    kCFPreferencesAnyHost,
+                );
+                let _ = CFPreferencesSynchronize(
+                    kCFPreferencesAnyApplication,
+                    kCFPreferencesCurrentUser,
+                    kCFPreferencesAnyHost,
+                );
+                CFPreferencesSetValue(
+                    key.0,
+                    val_ptr,
+                    kCFPreferencesAnyApplication,
+                    kCFPreferencesCurrentUser,
+                    kCFPreferencesCurrentHost,
+                );
+                let _ = CFPreferencesSynchronize(
+                    kCFPreferencesAnyApplication,
+                    kCFPreferencesCurrentUser,
+                    kCFPreferencesCurrentHost,
+                );
+            }
+        }
+
+        // 2. Register LaunchServices default role handler for public.folder & public.directory
+        //    (powers "Open Downloads Folder" in Edge/Chrome, Archive Utility folder auto-open, etc.)
+        let target_handler = bundle_id.unwrap_or("com.apple.finder");
+        if let Some(handler_cf) = CfStr::new(target_handler) {
+            for content_type in ["public.folder", "public.directory"] {
+                if let Some(uti_cf) = CfStr::new(content_type) {
+                    unsafe {
+                        let _ = LSSetDefaultRoleHandlerForContentType(
+                            uti_cf.0,
+                            K_LS_ROLES_ALL,
+                            handler_cf.0,
+                        );
+                        let _ = LSSetDefaultRoleHandlerForContentType(
+                            uti_cf.0,
+                            K_LS_ROLES_VIEWER,
+                            handler_cf.0,
+                        );
+                    }
                 }
             }
         }
+    }
+}
+
+pub fn get_default_file_viewer_status() -> ExplorerResult<DefaultFileViewerStatus> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut ns_viewer = String::new();
+        if let Ok(output) = Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "NSFileViewer"])
+            .output()
+        {
+            if output.status.success() {
+                ns_viewer = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            }
+        }
+
+        let ls_handler = macos_launch_services::query_folder_role_handler().unwrap_or_default();
+
+        if ns_viewer.eq_ignore_ascii_case("com.macexplorer.explorer")
+            || ls_handler.eq_ignore_ascii_case("com.macexplorer.explorer")
+        {
+            return Ok(DefaultFileViewerStatus {
+                is_mac_explorer: true,
+                current_viewer: "com.macexplorer.explorer".to_string(),
+            });
+        }
+
+        if !ns_viewer.is_empty() && !ns_viewer.eq_ignore_ascii_case("com.apple.finder") {
+            return Ok(DefaultFileViewerStatus {
+                is_mac_explorer: false,
+                current_viewer: ns_viewer,
+            });
+        }
+
+        if !ls_handler.is_empty() && !ls_handler.eq_ignore_ascii_case("com.apple.finder") {
+            return Ok(DefaultFileViewerStatus {
+                is_mac_explorer: false,
+                current_viewer: ls_handler,
+            });
+        }
+
         return Ok(DefaultFileViewerStatus {
             is_mac_explorer: false,
             current_viewer: "com.apple.finder".to_string(),
@@ -1548,7 +1811,13 @@ pub fn set_default_file_viewer(enable: bool) -> ExplorerResult<String> {
                 ])
                 .status()
                 .map_err(|e| ExplorerError::Io(e.to_string()))?;
-            return Ok("NSFileViewer set to com.macexplorer.explorer".to_string());
+            macos_launch_services::apply_folder_handler_and_nsfileviewer(Some(
+                "com.macexplorer.explorer",
+            ));
+            return Ok(
+                "NSFileViewer & LaunchServices public.folder set to com.macexplorer.explorer"
+                    .to_string(),
+            );
         } else {
             let _ = Command::new("/usr/bin/defaults")
                 .args(["delete", "-g", "NSFileViewer"])
@@ -1556,7 +1825,10 @@ pub fn set_default_file_viewer(enable: bool) -> ExplorerResult<String> {
             let _ = Command::new("/usr/bin/defaults")
                 .args(["delete", "NSGlobalDomain", "NSFileViewer"])
                 .status();
-            return Ok("Restored macOS Finder as default NSFileViewer".to_string());
+            macos_launch_services::apply_folder_handler_and_nsfileviewer(None);
+            return Ok(
+                "Restored macOS Finder for NSFileViewer & LaunchServices public.folder".to_string(),
+            );
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -1567,4 +1839,274 @@ pub fn set_default_file_viewer(enable: bool) -> ExplorerResult<String> {
             "NSFileViewer reset to Finder".to_string()
         })
     }
+}
+
+const MAX_EDITABLE_TEXT_BYTES: u64 = 8 * 1024 * 1024; // 8 MB safety ceiling for modal quick editor
+
+fn detect_editor_language(name: &str, ext: &str) -> String {
+    let lower_name = name.to_ascii_lowercase();
+    match lower_name.as_str() {
+        "dockerfile" | "containerfile" => return "Dockerfile".to_string(),
+        "makefile" | "gnumakefile" => return "Makefile".to_string(),
+        "cmakelists.txt" => return "CMake".to_string(),
+        ".gitignore" | ".gitattributes" | ".dockerignore" | ".npmrc" | ".editorconfig" => {
+            return "Config".to_string()
+        }
+        ".zshrc" | ".bashrc" | ".bash_profile" | ".zprofile" | ".profile" => {
+            return "Shell Script".to_string()
+        }
+        _ => {}
+    }
+
+    match ext.to_ascii_lowercase().as_str() {
+        "rs" => "Rust",
+        "ts" | "mts" | "cts" => "TypeScript",
+        "tsx" => "TypeScript React",
+        "js" | "mjs" | "cjs" => "JavaScript",
+        "jsx" => "JavaScript React",
+        "json" => "JSON",
+        "jsonl" | "ndjson" => "JSON Lines",
+        "md" | "markdown" | "mdx" => "Markdown",
+        "py" | "pyi" => "Python",
+        "go" => "Go",
+        "java" => "Java",
+        "kt" | "kts" => "Kotlin",
+        "swift" => "Swift",
+        "c" | "h" => "C",
+        "cc" | "cpp" | "cxx" | "hpp" | "hxx" => "C++",
+        "cs" => "C#",
+        "html" | "htm" => "HTML",
+        "css" | "scss" | "less" => "CSS",
+        "vue" => "Vue",
+        "svelte" => "Svelte",
+        "yaml" | "yml" => "YAML",
+        "toml" => "TOML",
+        "xml" | "plist" | "svg" => "XML",
+        "sql" => "SQL",
+        "sh" | "bash" | "zsh" | "fish" => "Shell Script",
+        "ps1" => "PowerShell",
+        "rb" => "Ruby",
+        "php" => "PHP",
+        "lua" => "Lua",
+        "csv" | "tsv" => "CSV",
+        "ini" | "cfg" | "conf" | "env" | "properties" => "Config",
+        "log" => "Log",
+        _ => "Plain Text",
+    }
+    .to_string()
+}
+
+pub fn read_text_file(raw_path: &str) -> ExplorerResult<TextDocumentPayload> {
+    let path = resolve_input_path(raw_path);
+    if !path.exists() && fs::symlink_metadata(&path).is_err() {
+        return Err(ExplorerError::NotFound(path.to_string_lossy().to_string()));
+    }
+
+    let entry = build_file_entry(&path)?;
+    if entry.is_dir {
+        return Err(ExplorerError::InvalidInput(
+            "Cannot open a directory in the plain-text editor".to_string(),
+        ));
+    }
+
+    if entry.size > MAX_EDITABLE_TEXT_BYTES {
+        return Err(ExplorerError::InvalidInput(format!(
+            "File size ({:.1} MB) exceeds the 8 MB quick-editor limit; please open with an external editor",
+            entry.size as f64 / (1024.0 * 1024.0)
+        )));
+    }
+
+    let bytes = fs::read(&path)?;
+    let language = detect_editor_language(&entry.name, &entry.extension);
+
+    let (raw_decoded, encoding, has_bom, is_binary) = if bytes.is_empty() {
+        (String::new(), "UTF-8".to_string(), false, false)
+    } else if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        match std::str::from_utf8(&bytes[3..]) {
+            Ok(s) => (s.to_string(), "UTF-8 with BOM".to_string(), true, false),
+            Err(_) => (
+                String::from_utf8_lossy(&bytes[3..]).into_owned(),
+                "Lossy UTF-8".to_string(),
+                true,
+                false,
+            ),
+        }
+    } else if bytes.len() >= 2
+        && bytes.starts_with(&[0xFF, 0xFE])
+        && !bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00])
+    {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        (
+            String::from_utf16_lossy(&units),
+            "UTF-16 LE".to_string(),
+            true,
+            false,
+        )
+    } else if bytes.len() >= 2 && bytes.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        (
+            String::from_utf16_lossy(&units),
+            "UTF-16 BE".to_string(),
+            true,
+            false,
+        )
+    } else {
+        let sample_len = bytes.len().min(8192);
+        if bytes[..sample_len].contains(&0) {
+            let preview_slice = &bytes[..bytes.len().min(64 * 1024)];
+            let sanitized = String::from_utf8_lossy(preview_slice).replace('\0', "");
+            (sanitized, "Binary".to_string(), false, true)
+        } else {
+            match std::str::from_utf8(&bytes) {
+                Ok(s) => (s.to_string(), "UTF-8".to_string(), false, false),
+                Err(_) => (
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                    "Lossy UTF-8".to_string(),
+                    false,
+                    false,
+                ),
+            }
+        }
+    };
+
+    let line_ending = if raw_decoded.contains("\r\n") {
+        "CRLF".to_string()
+    } else {
+        "LF".to_string()
+    };
+    let normalized = raw_decoded.replace("\r\n", "\n").replace('\r', "\n");
+
+    Ok(TextDocumentPayload {
+        path: entry.path,
+        name: entry.name,
+        content: normalized,
+        encoding,
+        has_bom,
+        line_ending,
+        language,
+        size: entry.size,
+        modified_ms: entry.modified_ms,
+        readonly: entry.is_readonly || is_binary,
+        is_binary,
+    })
+}
+
+pub fn save_text_file(
+    raw_path: &str,
+    content: &str,
+    line_ending: Option<&str>,
+) -> ExplorerResult<FileEntry> {
+    let path = resolve_input_path(raw_path);
+    if !path.exists() && fs::symlink_metadata(&path).is_err() {
+        return Err(ExplorerError::NotFound(path.to_string_lossy().to_string()));
+    }
+
+    // Follow symlinks so saving a symlinked text file updates the target without breaking the link
+    let target_path = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let existing_meta = fs::metadata(&target_path)?;
+    if existing_meta.is_dir() {
+        return Err(ExplorerError::InvalidInput(
+            "Cannot overwrite a directory as a plain-text file".to_string(),
+        ));
+    }
+    if existing_meta.permissions().readonly() {
+        return Err(ExplorerError::InvalidInput(
+            "File is marked read-only".to_string(),
+        ));
+    }
+
+    // Preserve existing UTF-8 BOM or UTF-16 encoding if present on disk
+    let mut existing_prefix = [0u8; 4];
+    let prefix_len = File::open(&target_path)
+        .and_then(|mut f| f.read(&mut existing_prefix))
+        .unwrap_or(0);
+    let prefix_slice = &existing_prefix[..prefix_len];
+
+    // Refuse overwriting non-UTF16 binary files containing NUL bytes
+    if !(prefix_slice.starts_with(&[0xFF, 0xFE]) || prefix_slice.starts_with(&[0xFE, 0xFF])) {
+        if let Ok(mut f) = File::open(&target_path) {
+            let mut probe = vec![0u8; (existing_meta.len() as usize).min(8192)];
+            if let Ok(n) = f.read(&mut probe) {
+                if probe[..n].contains(&0) {
+                    return Err(ExplorerError::InvalidInput(
+                        "Refusing to save binary file in plain-text mode".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    let normalized_lf = content.replace("\r\n", "\n").replace('\r', "\n");
+    let use_crlf = match line_ending {
+        Some(le) => le.eq_ignore_ascii_case("CRLF"),
+        None => false,
+    };
+    let final_text = if use_crlf {
+        normalized_lf.replace('\n', "\r\n")
+    } else {
+        normalized_lf
+    };
+
+    let mut out_bytes: Vec<u8> = Vec::with_capacity(final_text.len() + 3);
+    if prefix_slice.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        out_bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+        out_bytes.extend_from_slice(final_text.as_bytes());
+    } else if prefix_slice.starts_with(&[0xFF, 0xFE])
+        && !prefix_slice.starts_with(&[0xFF, 0xFE, 0x00, 0x00])
+    {
+        out_bytes.extend_from_slice(&[0xFF, 0xFE]);
+        for unit in final_text.encode_utf16() {
+            out_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+    } else if prefix_slice.starts_with(&[0xFE, 0xFF]) {
+        out_bytes.extend_from_slice(&[0xFE, 0xFF]);
+        for unit in final_text.encode_utf16() {
+            out_bytes.extend_from_slice(&unit.to_be_bytes());
+        }
+    } else {
+        out_bytes.extend_from_slice(final_text.as_bytes());
+    }
+
+    let orig_perms = existing_meta.permissions();
+    let mut saved_atomically = false;
+
+    if let Some(parent) = target_path.parent() {
+        let tmp_path = unique_temp_sibling(parent, "edit_tmp");
+        let write_res = (|| -> std::io::Result<()> {
+            let mut tmp_file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
+            tmp_file.write_all(&out_bytes)?;
+            tmp_file.sync_all()?;
+            drop(tmp_file);
+            let _ = fs::set_permissions(&tmp_path, orig_perms.clone());
+            fs::rename(&tmp_path, &target_path)?;
+            Ok(())
+        })();
+
+        if write_res.is_ok() {
+            saved_atomically = true;
+        } else {
+            let _ = fs::remove_file(&tmp_path);
+        }
+    }
+
+    if !saved_atomically {
+        let mut direct_file = fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&target_path)?;
+        direct_file.write_all(&out_bytes)?;
+        direct_file.sync_all()?;
+        let _ = fs::set_permissions(&target_path, orig_perms);
+    }
+
+    build_file_entry(&path)
 }
