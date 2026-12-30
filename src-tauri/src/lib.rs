@@ -303,8 +303,10 @@ pub struct RevealBatch {
 struct RevealState {
     frontend_ready: Mutex<bool>,
     pending: Mutex<Vec<RevealBatch>>,
-    last_dispatched: Mutex<Option<(Instant, Vec<String>)>>,
+    last_dispatched: Mutex<Option<(Instant, Vec<String>, bool)>>,
 }
+
+use core::is_redundant_parent_dir_batch;
 
 #[tauri::command]
 fn set_default_file_viewer(enable: bool) -> Result<Value, String> {
@@ -354,12 +356,28 @@ pub(crate) fn handle_incoming_reveal(
 
     if let Some(state) = app.try_state::<RevealState>() {
         if let Ok(mut last) = state.last_dispatched.lock() {
-            if let Some((ts, prev_paths)) = &*last {
-                if ts.elapsed() < Duration::from_millis(450) && *prev_paths == cleaned {
+            if let Some((ts, prev_paths, prev_select)) = &*last {
+                let elapsed = ts.elapsed();
+                if elapsed < Duration::from_millis(450)
+                    && *prev_paths == cleaned
+                    && *prev_select == select_in_parent
+                {
+                    return;
+                }
+                // Never allow a trailing folder-only 'odoc' event to clobber a specific file-selection
+                // reveal event for an item inside that exact folder.
+                if elapsed < Duration::from_millis(900)
+                    && is_redundant_parent_dir_batch(
+                        &cleaned,
+                        select_in_parent,
+                        prev_paths,
+                        *prev_select,
+                    )
+                {
                     return;
                 }
             }
-            *last = Some((Instant::now(), cleaned.clone()));
+            *last = Some((Instant::now(), cleaned.clone(), select_in_parent));
         }
 
         // If the user restored macOS Finder as default viewer, an already-running third-party app
@@ -403,6 +421,18 @@ pub(crate) fn handle_incoming_reveal(
         if is_ready {
             let _ = app.emit("explorer://reveal-paths", &batch);
         } else if let Ok(mut queue) = state.pending.lock() {
+            // If an earlier cold-launch entry was only the parent directory of this specific
+            // file-reveal batch, replace it so startup directly selects the target file.
+            if let Some(prev_batch) = queue.last() {
+                if is_redundant_parent_dir_batch(
+                    &prev_batch.paths,
+                    prev_batch.select_in_parent,
+                    &batch.paths,
+                    batch.select_in_parent,
+                ) {
+                    queue.pop();
+                }
+            }
             queue.push(batch);
         }
     }
@@ -417,10 +447,23 @@ mod macos_ae {
         sel, MainThreadMarker, MainThreadOnly,
     };
     use objc2_foundation::{NSString, NSURL};
+    use std::path::Path;
     use std::sync::OnceLock;
     use tauri::AppHandle;
 
     static GLOBAL_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+    const KW_DIRECT_OBJECT: u32 = 0x2d2d_2d2d; // '----' (keyDirectObject)
+    const KW_FINDER_SELECTION: u32 = 0x6673_656c; // 'fsel' (keyOldFinderItems)
+    const KW_PROP_DATA: u32 = 0x7072_6474; // 'prdt' (keyAEPropData)
+    const KW_KEY_DATA: u32 = 0x7365_6c64; // 'seld' (keyAEKeyData)
+    const KW_CONTAINER: u32 = 0x6672_6f6d; // 'from' (keyAEContainer)
+    const KW_AE_DATA: u32 = 0x6461_7461; // 'data' (keyAEData)
+
+    const DESC_AE_LIST: u32 = 0x6c69_7374; // 'list' (typeAEList)
+    const DESC_OBJ_SPECIFIER: u32 = 0x6f62_6a20; // 'obj ' (typeObjectSpecifier)
+    const DESC_FILE_URL: u32 = 0x6675_726c; // 'furl' (typeFileURL)
+    const DESC_BOOKMARK: u32 = 0x626d_726b; // 'bmrk' (typeBookmarkData)
 
     define_class!(
         #[unsafe(super(NSObject))]
@@ -433,15 +476,7 @@ mod macos_ae {
         impl AppleEventHandler {
             #[unsafe(method(handleRevealAppleEvent:withReplyEvent:))]
             fn handle_reveal_event(&self, event: &AnyObject, _reply: &AnyObject) {
-                let mut paths = Vec::new();
-                unsafe {
-                    // keyDirectObject = '----' = 0x2d2d2d2d
-                    let direct: Option<Retained<AnyObject>> =
-                        msg_send![event, paramDescriptorForKeyword: 0x2d2d2d2d_u32];
-                    if let Some(desc) = direct {
-                        extract_descriptor_paths(&desc, &mut paths);
-                    }
-                }
+                let paths = unsafe { extract_paths_from_apple_event(event) };
                 if !paths.is_empty() {
                     if let Some(app) = GLOBAL_APP_HANDLE.get() {
                         super::handle_incoming_reveal(app, paths, true, true);
@@ -451,33 +486,60 @@ mod macos_ae {
         }
     );
 
-    unsafe fn extract_descriptor_paths(desc: &AnyObject, out: &mut Vec<String>) {
-        let count: isize = msg_send![desc, numberOfItems];
-        if count > 0 {
-            for idx in 1..=count {
-                let item: Option<Retained<AnyObject>> = msg_send![desc, descriptorAtIndex: idx];
-                if let Some(sub) = item {
-                    extract_descriptor_paths(&sub, out);
-                }
-            }
-            return;
+    fn push_unique_path(out: &mut Vec<String>, candidate: String) {
+        let trimmed = candidate.trim();
+        if !trimmed.is_empty() && !out.iter().any(|p| p == trimmed) {
+            out.push(trimmed.to_string());
         }
+    }
 
+    unsafe fn try_extract_single_url_or_path(desc: &AnyObject) -> Option<String> {
         let file_url: Option<Retained<NSURL>> = msg_send![desc, fileURLValue];
         if let Some(nsurl) = file_url {
             let ns_path: Option<Retained<NSString>> = msg_send![&*nsurl, path];
             if let Some(p) = ns_path {
                 let s = p.to_string();
                 if !s.is_empty() {
-                    out.push(s);
-                    return;
+                    return Some(s);
                 }
             }
         }
 
-        // Fallback coercion to typeFileURL ('furl' = 0x6675726c)
+        // Resolve bookmark data ('bmrk') explicitly if direct fileURLValue returned nil
+        let desc_type: u32 = msg_send![desc, descriptorType];
+        if desc_type == DESC_BOOKMARK {
+            let raw_data: Option<Retained<AnyObject>> = msg_send![desc, data];
+            if let Some(nsdata) = raw_data {
+                if let Some(url_cls) = AnyClass::get(c"NSURL") {
+                    // NSURLBookmarkResolutionWithoutUI (1<<8) | NSURLBookmarkResolutionWithoutMounting (1<<9)
+                    let opts: usize = (1usize << 8) | (1usize << 9);
+                    let null_url: *const AnyObject = std::ptr::null();
+                    let null_stale: *mut Bool = std::ptr::null_mut();
+                    let null_err: *mut *mut AnyObject = std::ptr::null_mut();
+                    let resolved_url: Option<Retained<NSURL>> = msg_send![
+                        url_cls,
+                        URLByResolvingBookmarkData: &*nsdata,
+                        options: opts,
+                        relativeToURL: null_url,
+                        bookmarkDataIsStale: null_stale,
+                        error: null_err
+                    ];
+                    if let Some(nsurl) = resolved_url {
+                        let ns_path: Option<Retained<NSString>> = msg_send![&*nsurl, path];
+                        if let Some(p) = ns_path {
+                            let s = p.to_string();
+                            if !s.is_empty() {
+                                return Some(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Coerce descriptor (e.g. alias, FSRef, bookmark, object specifier) to typeFileURL ('furl')
         let coerced: Option<Retained<AnyObject>> =
-            msg_send![desc, coerceToDescriptorType: 0x6675726c_u32];
+            msg_send![desc, coerceToDescriptorType: DESC_FILE_URL];
         if let Some(c) = coerced {
             let c_url: Option<Retained<NSURL>> = msg_send![&*c, fileURLValue];
             if let Some(nsurl) = c_url {
@@ -485,8 +547,7 @@ mod macos_ae {
                 if let Some(p) = ns_path {
                     let s = p.to_string();
                     if !s.is_empty() {
-                        out.push(s);
-                        return;
+                        return Some(s);
                     }
                 }
             }
@@ -498,13 +559,212 @@ mod macos_ae {
             if raw.starts_with("file://") {
                 if let Ok(u) = url::Url::parse(&raw) {
                     if let Ok(pb) = u.to_file_path() {
-                        out.push(pb.to_string_lossy().to_string());
-                        return;
+                        return Some(pb.to_string_lossy().to_string());
                     }
                 }
             } else if raw.starts_with('/') {
-                out.push(raw);
+                return Some(raw);
             }
+        }
+
+        None
+    }
+
+    unsafe fn extract_descriptor_paths(desc: &AnyObject, out: &mut Vec<String>) {
+        let desc_type: u32 = msg_send![desc, descriptorType];
+
+        // 1. AEList ('list'): iterate all list items in order
+        if desc_type == DESC_AE_LIST {
+            let count: isize = msg_send![desc, numberOfItems];
+            for idx in 1..=count {
+                let item: Option<Retained<AnyObject>> = msg_send![desc, descriptorAtIndex: idx];
+                if let Some(sub) = item {
+                    extract_descriptor_paths(&sub, out);
+                }
+            }
+            return;
+        }
+
+        // 2. Try resolving descriptor directly as a file URL / bookmark / alias / POSIX path first
+        if let Some(single) = try_extract_single_url_or_path(desc) {
+            push_unique_path(out, single);
+            return;
+        }
+
+        // 3. Object Specifier ('obj '): e.g. `file "foo.html" of folder "file:///Users/hans/Downloads/"`
+        //    Note: In NSAppleEventDescriptor, object specifiers have `numberOfItems > 0` because they are
+        //    record-like (`want`, `from`, `form`, `seld`). Reconstruct `container / name` cleanly!
+        let is_record: Bool = msg_send![desc, isRecordDescriptor];
+        if desc_type == DESC_OBJ_SPECIFIER || is_record.as_bool() {
+            let mut sel_paths = Vec::new();
+            let fsel_desc: Option<Retained<AnyObject>> =
+                msg_send![desc, descriptorForKeyword: KW_FINDER_SELECTION];
+            if let Some(fsel) = fsel_desc {
+                extract_descriptor_paths(&fsel, &mut sel_paths);
+            }
+            if !sel_paths.is_empty() {
+                for p in sel_paths {
+                    push_unique_path(out, p);
+                }
+                return;
+            }
+
+            let from_desc: Option<Retained<AnyObject>> =
+                msg_send![desc, descriptorForKeyword: KW_CONTAINER];
+            let seld_desc: Option<Retained<AnyObject>> =
+                msg_send![desc, descriptorForKeyword: KW_KEY_DATA];
+
+            let mut container_paths = Vec::new();
+            if let Some(f) = from_desc {
+                extract_descriptor_paths(&f, &mut container_paths);
+            }
+
+            if let Some(s) = seld_desc {
+                let before = out.len();
+                extract_descriptor_paths(&s, out);
+                if out.len() > before {
+                    return;
+                }
+                // Relative child name inside `seld` paired with parent folder in `from`
+                let child_str: Option<Retained<NSString>> = msg_send![&*s, stringValue];
+                if let Some(ns_child) = child_str {
+                    let name = ns_child.to_string();
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with('/') {
+                        if let Some(base_dir) = container_paths.first() {
+                            let joined = Path::new(base_dir).join(trimmed);
+                            push_unique_path(out, joined.to_string_lossy().to_string());
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if !container_paths.is_empty() {
+                for cp in container_paths {
+                    push_unique_path(out, cp);
+                }
+                return;
+            }
+
+            let count: isize = msg_send![desc, numberOfItems];
+            for idx in 1..=count {
+                let item: Option<Retained<AnyObject>> = msg_send![desc, descriptorAtIndex: idx];
+                if let Some(sub) = item {
+                    extract_descriptor_paths(&sub, out);
+                }
+            }
+        }
+    }
+
+    unsafe fn extract_paths_from_apple_event(event: &AnyObject) -> Vec<String> {
+        let mut selection_paths = Vec::new();
+
+        // 1. Check explicit selection parameters ('fsel', 'prdt', 'seld', 'data') first so when an
+        //    event specifies both a root folder in '----' and target file(s) in 'fsel', we select the file(s).
+        for kw in [KW_FINDER_SELECTION, KW_KEY_DATA, KW_AE_DATA] {
+            let param: Option<Retained<AnyObject>> = msg_send![event, paramDescriptorForKeyword: kw];
+            if let Some(desc) = param {
+                extract_descriptor_paths(&desc, &mut selection_paths);
+            }
+        }
+
+        let prdt: Option<Retained<AnyObject>> =
+            msg_send![event, paramDescriptorForKeyword: KW_PROP_DATA];
+        if let Some(prdt_desc) = prdt {
+            let nested_fsel: Option<Retained<AnyObject>> =
+                msg_send![&*prdt_desc, paramDescriptorForKeyword: KW_FINDER_SELECTION];
+            if let Some(nf) = nested_fsel {
+                extract_descriptor_paths(&nf, &mut selection_paths);
+            }
+            let nested_direct: Option<Retained<AnyObject>> =
+                msg_send![&*prdt_desc, paramDescriptorForKeyword: KW_DIRECT_OBJECT];
+            if let Some(nd) = nested_direct {
+                extract_descriptor_paths(&nd, &mut selection_paths);
+            }
+            if selection_paths.is_empty() {
+                extract_descriptor_paths(&prdt_desc, &mut selection_paths);
+            }
+        }
+
+        if !selection_paths.is_empty() {
+            return selection_paths;
+        }
+
+        // 2. Standard keyDirectObject ('----')
+        let mut direct_paths = Vec::new();
+        let direct: Option<Retained<AnyObject>> =
+            msg_send![event, paramDescriptorForKeyword: KW_DIRECT_OBJECT];
+        if let Some(desc) = direct {
+            extract_descriptor_paths(&desc, &mut direct_paths);
+        }
+        direct_paths
+    }
+
+    /// Inspects the live AppleEvent during `tauri::RunEvent::Opened` (`'aevt'/'odoc'`) in case
+    /// `NSWorkspace` passed a root folder in `urls` (`'----'`) while attaching the target file(s)
+    /// to select in `'fsel'` or `'prdt'`.
+    pub fn refine_opened_paths_from_current_event(opened_paths: Vec<String>) -> (Vec<String>, bool) {
+        unsafe {
+            let Some(mgr_cls) = AnyClass::get(c"NSAppleEventManager") else {
+                return (opened_paths, false);
+            };
+            let mgr: *mut AnyObject = msg_send![mgr_cls, sharedAppleEventManager];
+            if mgr.is_null() {
+                return (opened_paths, false);
+            }
+            let curr_ev: Option<Retained<AnyObject>> = msg_send![mgr, currentAppleEvent];
+            let Some(ev) = curr_ev else {
+                return (opened_paths, false);
+            };
+
+            let mut explicit_sel = Vec::new();
+            for kw in [KW_FINDER_SELECTION, KW_KEY_DATA, KW_AE_DATA] {
+                let param: Option<Retained<AnyObject>> =
+                    msg_send![&*ev, paramDescriptorForKeyword: kw];
+                if let Some(desc) = param {
+                    extract_descriptor_paths(&desc, &mut explicit_sel);
+                }
+            }
+            let prdt: Option<Retained<AnyObject>> =
+                msg_send![&*ev, paramDescriptorForKeyword: KW_PROP_DATA];
+            if let Some(prdt_desc) = prdt {
+                let nested_fsel: Option<Retained<AnyObject>> =
+                    msg_send![&*prdt_desc, paramDescriptorForKeyword: KW_FINDER_SELECTION];
+                if let Some(nf) = nested_fsel {
+                    extract_descriptor_paths(&nf, &mut explicit_sel);
+                }
+                let nested_direct: Option<Retained<AnyObject>> =
+                    msg_send![&*prdt_desc, paramDescriptorForKeyword: KW_DIRECT_OBJECT];
+                if let Some(nd) = nested_direct {
+                    extract_descriptor_paths(&nd, &mut explicit_sel);
+                }
+            }
+
+            if !explicit_sel.is_empty() {
+                // If explicit_sel contains relative names and opened_paths[0] is their directory, join them
+                let resolved: Vec<String> = explicit_sel
+                    .into_iter()
+                    .map(|p| {
+                        if p.starts_with('/') {
+                            p
+                        } else if let Some(base) = opened_paths.first() {
+                            Path::new(base).join(&p).to_string_lossy().to_string()
+                        } else {
+                            p
+                        }
+                    })
+                    .collect();
+                return (resolved, true);
+            }
+
+            // Also check if any of the opened_paths themselves are files (or bundles): when MacExplorer
+            // is invoked as NSFileViewer via 'aevt'/'odoc' for a file, it should always select the file
+            // in its parent folder.
+            let any_non_dir = opened_paths
+                .iter()
+                .any(|p| !Path::new(p).is_dir() || p.to_ascii_lowercase().ends_with(".app"));
+            (opened_paths, any_non_dir)
         }
     }
 
@@ -1519,11 +1779,70 @@ pub fn run() {
                 }
             }
             if !opened_paths.is_empty() {
-                handle_incoming_reveal(app_handle, opened_paths, false, true);
+                #[cfg(target_os = "macos")]
+                let (refined_paths, select_in_parent) =
+                    macos_ae::refine_opened_paths_from_current_event(opened_paths);
+                #[cfg(not(target_os = "macos"))]
+                let (refined_paths, select_in_parent) = (opened_paths, false);
+                handle_incoming_reveal(app_handle, refined_paths, select_in_parent, true);
             }
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let _ = (app_handle, event);
     });
 }
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::is_redundant_parent_dir_batch;
+    use std::fs;
+
+    #[test]
+    fn suppresses_trailing_parent_dir_batch_after_child_file_reveal() {
+        let tmp = std::env::temp_dir().join(format!(
+            "macexplorer_reveal_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let child = tmp.join("xdl-pod-start-and-failover.html");
+        fs::write(&child, b"<html></html>").unwrap();
+
+        let dir_str = tmp.to_string_lossy().to_string();
+        let file_str = child.to_string_lossy().to_string();
+
+        // Trailing folder-only open must NOT clobber child file reveal
+        assert!(is_redundant_parent_dir_batch(
+            &[dir_str.clone()],
+            false,
+            &[file_str.clone()],
+            true
+        ));
+        assert!(is_redundant_parent_dir_batch(
+            &[dir_str.clone()],
+            false,
+            &[file_str.clone()],
+            false
+        ));
+
+        // Child file reveal arriving AFTER folder-only open MUST NOT be suppressed
+        assert!(!is_redundant_parent_dir_batch(
+            &[file_str.clone()],
+            true,
+            &[dir_str.clone()],
+            false
+        ));
+
+        // Explicit reveal of the folder itself in its parent (`select_in_parent = true`) is NOT redundant
+        assert!(!is_redundant_parent_dir_batch(
+            &[dir_str.clone()],
+            true,
+            &[file_str],
+            true
+        ));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
 

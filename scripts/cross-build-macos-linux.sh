@@ -202,10 +202,16 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
       <string>Viewer</string>
       <key>LSHandlerRank</key>
       <string>Alternate</string>
+      <key>CFBundleTypeOSTypes</key>
+      <array>
+        <string>fold</string>
+        <string>disk</string>
+      </array>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.folder</string>
         <string>public.directory</string>
+        <string>public.volume</string>
       </array>
     </dict>
     <dict>
@@ -215,6 +221,10 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
       <string>Viewer</string>
       <key>LSHandlerRank</key>
       <string>None</string>
+      <key>CFBundleTypeOSTypes</key>
+      <array>
+        <string>****</string>
+      </array>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.item</string>

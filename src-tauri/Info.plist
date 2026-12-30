@@ -38,6 +38,10 @@
       <string>Viewer</string>
       <key>LSHandlerRank</key>
       <string>None</string>
+      <key>CFBundleTypeOSTypes</key>
+      <array>
+        <string>****</string>
+      </array>
       <key>LSItemContentTypes</key>
       <array>
         <string>public.item</string>

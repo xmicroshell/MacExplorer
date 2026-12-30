@@ -67,11 +67,11 @@ interface WorkspaceViewsProps {
 }
 
 const DEFAULT_FIXED_COL_WIDTHS = {
-  modified: 136,
-  created: 136,
-  type: 112,
-  size: 82,
-  permissions: 140,
+  modified: 152,
+  created: 152,
+  type: 116,
+  size: 84,
+  permissions: 158,
 };
 
 const GALLERY_ZOOM_STORAGE_KEY = 'macexplorer_gallery_zoom_v1';
@@ -230,15 +230,25 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     const targetPath = props.revealedFocus.path;
     setFlashRevealedPath(targetPath);
 
-    const raf = window.requestAnimationFrame(() => {
+    const tryScrollToTarget = (): boolean => {
       const container = scrollContainerRef.current;
-      if (!container) return;
+      if (!container) return false;
       const nodes = container.querySelectorAll<HTMLElement>('[data-entry-path]');
       for (const node of Array.from(nodes)) {
         if (node.getAttribute('data-entry-path') === targetPath) {
           node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
-          break;
+          return true;
         }
+      }
+      return false;
+    };
+
+    let retryTimer: number | null = null;
+    const raf = window.requestAnimationFrame(() => {
+      if (!tryScrollToTarget()) {
+        retryTimer = window.setTimeout(() => {
+          tryScrollToTarget();
+        }, 65);
       }
     });
 
@@ -248,6 +258,7 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
 
     return () => {
       window.cancelAnimationFrame(raf);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       window.clearTimeout(timer);
     };
   }, [props.revealedFocus]);

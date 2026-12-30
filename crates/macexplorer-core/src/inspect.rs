@@ -2110,3 +2110,31 @@ pub fn save_text_file(
 
     build_file_entry(&path)
 }
+
+pub fn is_redundant_parent_dir_batch(
+    incoming_paths: &[String],
+    incoming_select_in_parent: bool,
+    prev_paths: &[String],
+    prev_select_in_parent: bool,
+) -> bool {
+    if incoming_select_in_parent || incoming_paths.is_empty() || prev_paths.is_empty() {
+        return false;
+    }
+    let mut prev_parent_dirs: Vec<PathBuf> = Vec::new();
+    for pp in prev_paths {
+        let p = Path::new(pp);
+        if prev_select_in_parent || !p.is_dir() {
+            if let Some(parent) = p.parent() {
+                prev_parent_dirs.push(parent.to_path_buf());
+            }
+        }
+    }
+    if prev_parent_dirs.is_empty() {
+        return false;
+    }
+    incoming_paths.iter().all(|inc| {
+        let inc_path = Path::new(inc);
+        inc_path.is_dir() && prev_parent_dirs.iter().any(|pd| pd == inc_path)
+    })
+}
+

@@ -1044,4 +1044,43 @@ mod tests {
         drop(watcher);
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn test_reveal_batch_parent_dir_coalescing() {
+        let base = std::env::temp_dir().join(format!("macexplorer_ut_reveal_{}", now_ms()));
+        fs::create_dir_all(&base).unwrap();
+        let child = base.join("xdl-pod-start-and-failover.html");
+        fs::write(&child, b"<html></html>").unwrap();
+
+        let dir_str = base.to_string_lossy().to_string();
+        let file_str = child.to_string_lossy().to_string();
+
+        assert!(is_redundant_parent_dir_batch(
+            std::slice::from_ref(&dir_str),
+            false,
+            std::slice::from_ref(&file_str),
+            true
+        ));
+        assert!(is_redundant_parent_dir_batch(
+            std::slice::from_ref(&dir_str),
+            false,
+            std::slice::from_ref(&file_str),
+            false
+        ));
+        assert!(!is_redundant_parent_dir_batch(
+            std::slice::from_ref(&file_str),
+            true,
+            std::slice::from_ref(&dir_str),
+            false
+        ));
+        assert!(!is_redundant_parent_dir_batch(
+            std::slice::from_ref(&dir_str),
+            true,
+            std::slice::from_ref(&file_str),
+            true
+        ));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }
+
