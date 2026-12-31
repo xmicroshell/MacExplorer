@@ -529,6 +529,10 @@ fn dispatch_command(cmd: &str, payload: Value) -> Response {
         "start_native_file_drag" => ok_json(json!({ "started": false })),
         "toggle_quick_look" => ok_json(json!({ "supported": false, "visible": false })),
         "sync_quick_look" => ok_json(json!({ "supported": false, "visible": false })),
+        "hide_main_window" => ok_json(json!({ "ok": true })),
+        "show_main_window" => ok_json(json!({ "ok": true })),
+        "minimize_main_window" => ok_json(json!({ "ok": true })),
+        "toggle_maximize_main_window" => ok_json(json!({ "ok": true })),
         "quit_application" => ok_json(json!({ "ok": true })),
         "check_github_update" => ok_json(core::check_github_update()),
         "install_github_update" => {

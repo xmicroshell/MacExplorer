@@ -697,8 +697,43 @@ export const UnifiedSettingsModal: React.FC<{
             {t.optEnterOpens}
           </label>
 
+          <div className="menu-sep" />
+          <div style={{ fontWeight: 600 }}>{t.closeBehaviorSection}</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              id="btn-pref-close-hide"
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor:
+                  (prefs.closeWindowAction || 'hide') === 'hide' ? 'var(--accent)' : undefined,
+                fontWeight: (prefs.closeWindowAction || 'hide') === 'hide' ? 600 : 400,
+              }}
+              onClick={() => onUpdatePrefs({ closeWindowAction: 'hide' })}
+            >
+              {t.closeActionHideOpt}{' '}
+              {(prefs.closeWindowAction || 'hide') === 'hide' ? '✓' : ''}
+            </button>
+            <button
+              id="btn-pref-close-quit"
+              type="button"
+              className="btn-secondary"
+              style={{
+                borderColor: prefs.closeWindowAction === 'quit' ? 'var(--accent)' : undefined,
+                fontWeight: prefs.closeWindowAction === 'quit' ? 600 : 400,
+              }}
+              onClick={() => onUpdatePrefs({ closeWindowAction: 'quit' })}
+            >
+              {t.closeActionQuitOpt} {prefs.closeWindowAction === 'quit' ? '✓' : ''}
+            </button>
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            {t.closeBehaviorHint}
+          </div>
+
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input
+              id="chk-confirm-before-close"
               type="checkbox"
               checked={prefs.confirmBeforeCloseLastTab}
               onChange={(e) => onUpdatePrefs({ confirmBeforeCloseLastTab: e.target.checked })}
@@ -2284,33 +2319,67 @@ export const UpdateCenterModal: React.FC<{
   );
 };
 
-/* ==================== 8. Close Last Open Tab / Quit App Confirmation Modal ==================== */
+/* ==================== 8. Close Window / Last Open Tab Confirmation Modal ==================== */
 export const CloseLastTabConfirmModal: React.FC<{
+  trigger: 'window' | 'last-tab';
   prefs: ExplorerPreferences;
-  onUpdatePrefs: (patch: Partial<ExplorerPreferences>) => void;
-  onConfirmQuit: () => void;
+  onConfirmHideWindow: (rememberChoice: boolean) => void;
+  onConfirmQuit: (rememberChoice: boolean) => void;
   onCancel: () => void;
-}> = ({ prefs, onUpdatePrefs, onConfirmQuit, onCancel }) => {
+}> = ({ trigger, prefs, onConfirmHideWindow, onConfirmQuit, onCancel }) => {
   const t = getStrings(prefs.language);
-  const dontAskAgainChecked = !prefs.confirmBeforeCloseLastTab;
+  const [rememberChoice, setRememberChoice] = useState(false);
+  const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const defaultIsHide = (prefs.closeWindowAction || 'hide') !== 'quit';
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      primaryBtnRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  const dialogTitle = trigger === 'window' ? t.closeWindowTitle : t.closeLastTabTitle;
+  const dialogMessage =
+    trigger === 'window' ? t.closeWindowPromptMessage : t.closeLastTabMessage;
 
   return (
     <DraggableDialogFrame
-      title={t.closeLastTabTitle}
-      width={446}
+      title={dialogTitle}
+      width={488}
       onClose={onCancel}
       footer={
         <>
-          <button type="button" className="btn-primary" onClick={onConfirmQuit}>
+          <button
+            id="btn-close-modal-hide"
+            ref={defaultIsHide ? primaryBtnRef : undefined}
+            type="button"
+            className={defaultIsHide ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => onConfirmHideWindow(rememberChoice)}
+          >
+            {t.hideWindowKeepRunningBtn}
+          </button>
+          <button
+            id="btn-close-modal-quit"
+            ref={!defaultIsHide ? primaryBtnRef : undefined}
+            type="button"
+            className={!defaultIsHide ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => onConfirmQuit(rememberChoice)}
+          >
             {t.quitAppBtn}
           </button>
-          <button type="button" className="btn-secondary" onClick={onCancel}>
+          <button
+            id="btn-close-modal-cancel"
+            type="button"
+            className="btn-secondary"
+            onClick={onCancel}
+          >
             {t.cancelBtn}
           </button>
         </>
       }
     >
-      <div style={{ lineHeight: 1.6, fontSize: 13 }}>{t.closeLastTabMessage}</div>
+      <div style={{ lineHeight: 1.6, fontSize: 13 }}>{dialogMessage}</div>
       <label
         style={{
           display: 'flex',
@@ -2326,10 +2395,11 @@ export const CloseLastTabConfirmModal: React.FC<{
         }}
       >
         <input
+          id="chk-close-modal-remember"
           type="checkbox"
-          checked={dontAskAgainChecked}
+          checked={rememberChoice}
           onChange={(e) => {
-            onUpdatePrefs({ confirmBeforeCloseLastTab: !e.target.checked });
+            setRememberChoice(e.target.checked);
           }}
         />
         <span>{t.closeLastTabDontAskAgain}</span>

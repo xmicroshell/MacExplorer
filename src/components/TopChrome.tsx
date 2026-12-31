@@ -74,6 +74,9 @@ interface TopChromeProps {
   onUpdatePrefs: (patch: Partial<ExplorerPreferences>) => void;
   onOpenSettingsModal: () => void;
   onOpenCheckUpdatesModal: () => void;
+  onRequestCloseWindow?: () => void;
+  onMinimizeWindow?: () => void;
+  onToggleMaximizeWindow?: () => void;
 }
 
 const VIEW_IDS: ViewMode[] = [
@@ -283,9 +286,36 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
             <div style={{ width: 68, height: 34, flexShrink: 0 }} data-tauri-drag-region />
           ) : (
             <div className="macos-traffic-lights" title="macOS Window Controls">
-              <span className="traffic-dot close" />
-              <span className="traffic-dot min" />
-              <span className="traffic-dot max" />
+              <span
+                id="btn-window-close-macos"
+                role="button"
+                tabIndex={0}
+                aria-label={t.closeWindowTitle}
+                title={t.closeWindowTitle}
+                className="traffic-dot close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onRequestCloseWindow?.();
+                }}
+              />
+              <span
+                role="button"
+                tabIndex={0}
+                className="traffic-dot min"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onMinimizeWindow?.();
+                }}
+              />
+              <span
+                role="button"
+                tabIndex={0}
+                className="traffic-dot max"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onToggleMaximizeWindow?.();
+                }}
+              />
             </div>
           ))}
 
@@ -367,13 +397,27 @@ export const TopChrome: React.FC<TopChromeProps> = (props) => {
 
           {prefs.windowControlsStyle === 'windows' && (
             <div className="win-caption-controls">
-              <button type="button" className="win-cap-btn">
+              <button
+                type="button"
+                className="win-cap-btn"
+                onClick={() => props.onMinimizeWindow?.()}
+              >
                 ─
               </button>
-              <button type="button" className="win-cap-btn">
+              <button
+                type="button"
+                className="win-cap-btn"
+                onClick={() => props.onToggleMaximizeWindow?.()}
+              >
                 □
               </button>
-              <button type="button" className="win-cap-btn close">
+              <button
+                id="btn-window-close-win"
+                type="button"
+                className="win-cap-btn close"
+                title={t.closeWindowTitle}
+                onClick={() => props.onRequestCloseWindow?.()}
+              >
                 ✕
               </button>
             </div>

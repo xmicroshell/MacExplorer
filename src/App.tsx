@@ -74,6 +74,7 @@ const DEFAULT_PREFS: ExplorerPreferences = {
   singleClickToOpen: false,
   enterKeyOpens: true,
   confirmBeforeCloseLastTab: true,
+  closeWindowAction: 'hide',
   classicContextMenuDefault: false,
   windowControlsStyle: 'macos',
   defaultStartPage: 'explorer://this-pc',
@@ -179,6 +180,10 @@ function loadInitialPrefs(): ExplorerPreferences {
         language: resolvedLang,
         terminalApp: parsed.terminalApp || 'default',
         customTerminalPath: parsed.customTerminalPath || '',
+        closeWindowAction:
+          parsed.closeWindowAction === 'quit' || parsed.closeWindowAction === 'hide'
+            ? parsed.closeWindowAction
+            : DEFAULT_PREFS.closeWindowAction,
         viewMode:
           parsed.viewMode && VALID_VIEW_MODES.has(parsed.viewMode)
             ? parsed.viewMode
@@ -322,7 +327,8 @@ export const App: React.FC = () => {
   const [editingEntry, setEditingEntry] = useState<FileEntry | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [closeLastTabPromptOpen, setCloseLastTabPromptOpen] = useState(false);
+  const [closePromptTrigger, setClosePromptTrigger] = useState<'window' | 'last-tab' | null>(null);
+  const [browserWindowHidden, setBrowserWindowHidden] = useState(false);
   const [quickLookModalOpen, setQuickLookModalOpen] = useState(false);
   const [externalDropHoverPath, setExternalDropHoverPath] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -355,7 +361,8 @@ export const App: React.FC = () => {
   const isAnyModalOpen = Boolean(
     settingsOpen ||
       updateModalOpen ||
-      closeLastTabPromptOpen ||
+      closePromptTrigger ||
+      browserWindowHidden ||
       quickLookModalOpen ||
       editingEntry ||
       propertiesPath ||
@@ -923,6 +930,7 @@ export const App: React.FC = () => {
       if (!batch.paths || batch.paths.length === 0) return;
       revealInFlightRef.current = true;
       try {
+        setBrowserWindowHidden(false);
         setCtxMenu(null);
         setRenamingPath(null);
 
@@ -1266,7 +1274,7 @@ export const App: React.FC = () => {
   );
 
   const quitApplicationNow = useCallback(() => {
-    setCloseLastTabPromptOpen(false);
+    setClosePromptTrigger(null);
     if (isTauriRuntime()) {
       void explorerApi.quitApplication();
     } else {
@@ -1279,13 +1287,53 @@ export const App: React.FC = () => {
     }
   }, [prefs.language, showToast]);
 
+  const hideWindowNow = useCallback(
+    (source: 'window' | 'last-tab') => {
+      setClosePromptTrigger(null);
+      setCtxMenu(null);
+      setQuickLookModalOpen(false);
+      if (source === 'last-tab') {
+        const freshTab = makeTab(prefs.defaultStartPage, overview?.knownFolders || []);
+        setTabs([freshTab]);
+        setActiveTabId(freshTab.id);
+        setSelectedPaths(new Set());
+        setRenamingPath(null);
+      }
+      if (isTauriRuntime()) {
+        void explorerApi.hideMainWindow();
+      } else {
+        setBrowserWindowHidden(true);
+      }
+    },
+    [overview?.knownFolders, prefs.defaultStartPage]
+  );
+
+  const requestCloseWindow = useCallback(() => {
+    if (prefs.confirmBeforeCloseLastTab) {
+      setClosePromptTrigger('window');
+      return;
+    }
+    if ((prefs.closeWindowAction || 'hide') === 'quit') {
+      quitApplicationNow();
+    } else {
+      hideWindowNow('window');
+    }
+  }, [
+    hideWindowNow,
+    prefs.closeWindowAction,
+    prefs.confirmBeforeCloseLastTab,
+    quitApplicationNow,
+  ]);
+
   const handleCloseTab = useCallback(
     (id: string) => {
       if (tabs.length <= 1) {
         if (prefs.confirmBeforeCloseLastTab) {
-          setCloseLastTabPromptOpen(true);
-        } else {
+          setClosePromptTrigger('last-tab');
+        } else if ((prefs.closeWindowAction || 'hide') === 'quit') {
           quitApplicationNow();
+        } else {
+          hideWindowNow('last-tab');
         }
         return;
       }
@@ -1300,7 +1348,14 @@ export const App: React.FC = () => {
         return filtered;
       });
     },
-    [tabs.length, prefs.confirmBeforeCloseLastTab, quitApplicationNow, activeTabId]
+    [
+      activeTabId,
+      hideWindowNow,
+      prefs.closeWindowAction,
+      prefs.confirmBeforeCloseLastTab,
+      quitApplicationNow,
+      tabs.length,
+    ]
   );
 
   const handleDuplicateTab = useCallback(
@@ -1590,17 +1645,25 @@ export const App: React.FC = () => {
     void explorerApi.syncQuickLook(visibleSelectedPaths).catch(() => {});
   }, [visibleSelectedPaths, isMacPlatform]);
 
+  const closeActiveTabFromMenu = useCallback(() => {
+    handleCloseTab(activeTab.id);
+  }, [activeTab.id, handleCloseTab]);
+
   const nativeDragBridgeRef = useRef({
     executeTransfer,
     loadActiveView,
     isMacPlatform,
     stepSelectionByDelta,
+    requestCloseWindow,
+    closeActiveTabFromMenu,
   });
   nativeDragBridgeRef.current = {
     executeTransfer,
     loadActiveView,
     isMacPlatform,
     stepSelectionByDelta,
+    requestCloseWindow,
+    closeActiveTabFromMenu,
   };
 
   useEffect(() => {
@@ -1645,6 +1708,7 @@ export const App: React.FC = () => {
       try {
         const unMenuUpdates = await listen('explorer://menu-check-updates', () => {
           if (!disposed) {
+            setBrowserWindowHidden(false);
             setSettingsOpen(false);
             setUpdateModalOpen(true);
           }
@@ -1654,11 +1718,41 @@ export const App: React.FC = () => {
 
         const unMenuSettings = await listen('explorer://menu-open-settings', () => {
           if (!disposed) {
+            setBrowserWindowHidden(false);
             setSettingsOpen(true);
           }
         });
         if (disposed) unMenuSettings();
         else cleanups.push(unMenuSettings);
+
+        const unWinCloseReq = await listen('explorer://window-close-requested', () => {
+          if (!disposed) {
+            nativeDragBridgeRef.current.requestCloseWindow();
+          }
+        });
+        if (disposed) unWinCloseReq();
+        else cleanups.push(unWinCloseReq);
+
+        const unMenuCloseTab = await listen('explorer://menu-close-tab', () => {
+          if (!disposed) {
+            nativeDragBridgeRef.current.closeActiveTabFromMenu();
+          }
+        });
+        if (disposed) unMenuCloseTab();
+        else cleanups.push(unMenuCloseTab);
+
+        const unWinReopened = await listen('explorer://window-reopened', () => {
+          if (!disposed) {
+            setBrowserWindowHidden(false);
+            setClosePromptTrigger(null);
+            void nativeDragBridgeRef.current.loadActiveView({
+              silent: true,
+              silentFallback: true,
+            });
+          }
+        });
+        if (disposed) unWinReopened();
+        else cleanups.push(unWinReopened);
 
         const unQuickLookStep = await listen<{ delta?: number }>(
           'explorer://quicklook-step',
@@ -3035,7 +3129,48 @@ export const App: React.FC = () => {
 
   return (
     <div className="explorer-stage">
-      <div className="explorer-window">
+      {!isTauriRuntime() && browserWindowHidden && (
+        <div
+          id="browser-dock-reopen-bar"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 14,
+            background: 'var(--bg-app, #1e2430)',
+            color: 'var(--text-primary)',
+            zIndex: 40,
+          }}
+        >
+          <div style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
+            {isChineseLanguage(prefs.language)
+              ? '窗口已关闭，MacExplorer 仍在后台运行（原生桌面版点击 macOS 程序坞 Dock 图标即可瞬间展开）'
+              : 'Window closed while MacExplorer keeps running in the background (click Dock icon on macOS to reopen)'}
+          </div>
+          <button
+            id="btn-dock-reopen-window"
+            type="button"
+            className="btn-primary"
+            style={{ padding: '8px 18px', fontSize: 13 }}
+            onClick={() => {
+              setBrowserWindowHidden(false);
+              void loadActiveView({ silent: true, silentFallback: true });
+            }}
+          >
+            {isChineseLanguage(prefs.language)
+              ? '点击 Dock 图标重新展开界面'
+              : 'Click Dock Icon to Reopen Window'}
+          </button>
+        </div>
+      )}
+
+      <div
+        className="explorer-window"
+        style={!isTauriRuntime() && browserWindowHidden ? { display: 'none' } : undefined}
+      >
         <TopChrome
           tabs={tabs}
           activeTab={activeTab}
@@ -3148,6 +3283,17 @@ export const App: React.FC = () => {
           onUpdatePrefs={updatePrefs}
           onOpenSettingsModal={() => setSettingsOpen(true)}
           onOpenCheckUpdatesModal={() => setUpdateModalOpen(true)}
+          onRequestCloseWindow={requestCloseWindow}
+          onMinimizeWindow={() => {
+            if (isTauriRuntime()) {
+              void explorerApi.minimizeMainWindow();
+            }
+          }}
+          onToggleMaximizeWindow={() => {
+            if (isTauriRuntime()) {
+              void explorerApi.toggleMaximizeMainWindow();
+            }
+          }}
         />
 
         {/* 4. Main Three-Pane Body */}
@@ -3334,12 +3480,30 @@ export const App: React.FC = () => {
         />
       )}
 
-      {closeLastTabPromptOpen && (
+      {closePromptTrigger && (
         <CloseLastTabConfirmModal
+          trigger={closePromptTrigger}
           prefs={prefs}
-          onUpdatePrefs={updatePrefs}
-          onConfirmQuit={quitApplicationNow}
-          onCancel={() => setCloseLastTabPromptOpen(false)}
+          onConfirmHideWindow={(rememberChoice) => {
+            const src = closePromptTrigger;
+            if (rememberChoice) {
+              updatePrefs({
+                closeWindowAction: 'hide',
+                confirmBeforeCloseLastTab: false,
+              });
+            }
+            hideWindowNow(src);
+          }}
+          onConfirmQuit={(rememberChoice) => {
+            if (rememberChoice) {
+              updatePrefs({
+                closeWindowAction: 'quit',
+                confirmBeforeCloseLastTab: false,
+              });
+            }
+            quitApplicationNow();
+          }}
+          onCancel={() => setClosePromptTrigger(null)}
         />
       )}
 

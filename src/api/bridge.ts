@@ -249,6 +249,10 @@ export const explorerApi = {
     callBackend<{ supported: boolean }>('toggle_quick_look', { paths }),
   syncQuickLook: (paths: string[]) =>
     callBackend<{ supported: boolean }>('sync_quick_look', { paths }),
+  hideMainWindow: () => callBackend<{ ok: boolean }>('hide_main_window'),
+  showMainWindow: () => callBackend<{ ok: boolean }>('show_main_window'),
+  minimizeMainWindow: () => callBackend<{ ok: boolean }>('minimize_main_window'),
+  toggleMaximizeMainWindow: () => callBackend<{ ok: boolean }>('toggle_maximize_main_window'),
   quitApplication: () => callBackend<{ ok: boolean }>('quit_application'),
   checkGithubUpdate: () => callBackend<UpdateCheckResult>('check_github_update'),
   installGithubUpdate: (params: {

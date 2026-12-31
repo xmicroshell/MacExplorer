@@ -298,9 +298,16 @@ export interface UIStrings {
   optDoubleClick: string;
   optEnterOpens: string;
   optConfirmCloseLastTab: string;
+  closeBehaviorSection: string;
+  closeActionHideOpt: string;
+  closeActionQuitOpt: string;
+  closeBehaviorHint: string;
+  closeWindowTitle: string;
+  closeWindowPromptMessage: string;
   closeLastTabTitle: string;
   closeLastTabMessage: string;
   closeLastTabDontAskAgain: string;
+  hideWindowKeepRunningBtn: string;
   quitAppBtn: string;
   optFoldersFirst: string;
   viewAndMenuSection: string;
@@ -414,10 +421,10 @@ const ZH_CN: UIStrings = {
     'large-icons': '大图标',
     'medium-icons': '中等图标',
     'small-icons': '小图标',
-    list: '列表',
-    details: '详细信息',
-    tiles: '平铺',
-    content: '内容',
+    'list': '列表',
+    'details': '详细信息',
+    'tiles': '平铺',
+    'content': '内容',
   },
   compactView: '紧凑视图',
   showHeader: '显示',
@@ -535,11 +542,21 @@ const ZH_CN: UIStrings = {
   habitsSection: '鼠标与键盘操作习惯 (Windows 操作直觉)',
   optDoubleClick: '通过双击打开项目 (单击选中)',
   optEnterOpens: '按 Enter 打开项目、按 F2 重命名 (修复 macOS 访达回车改名痛点)',
-  optConfirmCloseLastTab: '关闭最后一个标签页时弹窗提醒是否退出应用',
+  optConfirmCloseLastTab: '点击左上角关闭窗口 (×) 或关闭最后一个标签页时弹窗询问',
+  closeBehaviorSection: '关闭窗口 (×) 或最后一个标签页时的默认动作：',
+  closeActionHideOpt: '仅关闭窗口，保持后台运行（默认）',
+  closeActionQuitOpt: '彻底退出应用',
+  closeBehaviorHint:
+    '默认“仅关闭窗口”会将应用保留在 macOS 程序坞 Dock 中后台待命，点击 Dock 图标即可瞬间重新展开界面；也可随时通过 ⌘Q 彻底退出。',
+  closeWindowTitle: '关闭窗口',
+  closeWindowPromptMessage:
+    '请选择关闭窗口时的操作。选择“仅关闭窗口”后，MacExplorer 将保持后台运行，点击程序坞 Dock 图标即可快速重新展开界面：',
   closeLastTabTitle: '关闭最后一个标签页',
-  closeLastTabMessage: '当前仅剩最后一个标签页，关闭该标签页将退出 MacExplorer 应用。是否确认退出？',
-  closeLastTabDontAskAgain: '下次不再提醒（可在“设置 → 常规与语言”中重新开启）',
-  quitAppBtn: '退出应用',
+  closeLastTabMessage:
+    '当前仅剩最后一个标签页，请选择关闭方式。选择“仅关闭窗口”后，MacExplorer 将保持后台运行，点击程序坞 Dock 图标即可快速重新展开界面：',
+  closeLastTabDontAskAgain: '记住本次选择，下次不再询问（可在“设置 → 常规与语言”中修改）',
+  hideWindowKeepRunningBtn: '仅关闭窗口（保持运行）',
+  quitAppBtn: '直接退出应用',
   optFoldersFirst: '排序时始终将文件夹排在文件之前',
   viewAndMenuSection: '查看与右键菜单',
   optClassicContext: '默认直接展开完整的 Windows 10 经典右键菜单',
@@ -743,11 +760,21 @@ const ZH_TW: UIStrings = {
   habitsSection: '滑鼠與鍵盤操作習慣',
   optDoubleClick: '按兩下開啟項目 (按一下選取)',
   optEnterOpens: '按 Enter 開啟項目、按 F2 重新命名 (Windows 操作直覺)',
-  optConfirmCloseLastTab: '關閉最後一個分頁時彈窗提醒是否結束應用程式',
+  optConfirmCloseLastTab: '點擊左上角關閉視窗 (×) 或關閉最後一個分頁時彈窗詢問',
+  closeBehaviorSection: '關閉視窗 (×) 或最後一個分頁時的預設動作：',
+  closeActionHideOpt: '僅關閉視窗，保持背景執行（預設）',
+  closeActionQuitOpt: '徹底結束應用程式',
+  closeBehaviorHint:
+    '預設「僅關閉視窗」會將應用程式保留在 macOS Dock 背景待命，點擊 Dock 圖示即可瞬間重新展開介面；也可隨時透過 ⌘Q 徹底結束。',
+  closeWindowTitle: '關閉視窗',
+  closeWindowPromptMessage:
+    '請選擇關閉視窗時的操作。選擇「僅關閉視窗」後，MacExplorer 將保持背景執行，點擊 Dock 圖示即可快速重新展開介面：',
   closeLastTabTitle: '關閉最後一個分頁',
-  closeLastTabMessage: '目前僅剩最後一個分頁，關閉該分頁將結束 MacExplorer 應用程式。是否確認結束？',
-  closeLastTabDontAskAgain: '下次不再提醒（可在「設定 → 一般與語言」中重新開啟）',
-  quitAppBtn: '結束應用程式',
+  closeLastTabMessage:
+    '目前僅剩最後一個分頁，請選擇關閉方式。選擇「僅關閉視窗」後，MacExplorer 將保持背景執行，點擊 Dock 圖示即可快速重新展開介面：',
+  closeLastTabDontAskAgain: '記住本次選擇，下次不再詢問（可在「設定 → 一般與語言」中修改）',
+  hideWindowKeepRunningBtn: '僅關閉視窗（保持執行）',
+  quitAppBtn: '直接結束應用程式',
   optFoldersFirst: '排序時一律將資料夾排在檔案之前',
   viewAndMenuSection: '檢視與右鍵選單',
   optClassicContext: '預設展開完整的 Windows 10 經典右鍵選單',
@@ -974,10 +1001,20 @@ const EN_US: UIStrings = {
   habitsSection: 'Click & Keyboard Behavior (Windows Habits on macOS)',
   optDoubleClick: 'Double-click to open an item (single-click to select)',
   optEnterOpens: 'Pressing Enter opens item & F2 renames (Windows standard)',
-  optConfirmCloseLastTab: 'Confirm before quitting when closing the last open tab',
+  optConfirmCloseLastTab: 'Ask before closing the window (×) or the last open tab',
+  closeBehaviorSection: 'Default action when closing window (×) or last open tab:',
+  closeActionHideOpt: 'Close Window Only, Keep Running (Default)',
+  closeActionQuitOpt: 'Quit Application Completely',
+  closeBehaviorHint:
+    'By default, "Close Window Only" hides the window while keeping MacExplorer warm in the macOS Dock so clicking the Dock icon reopens it instantly. You can still quit anytime via ⌘Q.',
+  closeWindowTitle: 'Close Window',
+  closeWindowPromptMessage:
+    'Choose how to close this window. Choosing "Close Window Only" keeps MacExplorer running in the background so clicking the Dock icon reopens it instantly:',
   closeLastTabTitle: 'Close Last Tab',
-  closeLastTabMessage: 'This is the only open tab. Closing it will quit MacExplorer. Do you want to quit?',
-  closeLastTabDontAskAgain: 'Don’t ask again (can be re-enabled in Settings → General & Language)',
+  closeLastTabMessage:
+    'This is the only open tab. Choose how to proceed. Choosing "Close Window Only" keeps MacExplorer running in the background so clicking the Dock icon reopens it instantly:',
+  closeLastTabDontAskAgain: 'Remember my choice and don’t ask again (configurable in Settings → General & Language)',
+  hideWindowKeepRunningBtn: 'Close Window Only (Keep Running)',
   quitAppBtn: 'Quit App',
   optFoldersFirst: 'Always group folders before files when sorting',
   viewAndMenuSection: 'View & Context Menu',

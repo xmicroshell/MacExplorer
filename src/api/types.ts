@@ -320,6 +320,7 @@ export interface ExplorerPreferences {
   singleClickToOpen: boolean;
   enterKeyOpens: boolean;
   confirmBeforeCloseLastTab: boolean;
+  closeWindowAction?: CloseWindowAction;
   classicContextMenuDefault: boolean;
   windowControlsStyle: 'macos' | 'windows';
   defaultStartPage: 'explorer://home' | 'explorer://this-pc';
@@ -328,6 +329,8 @@ export interface ExplorerPreferences {
   sortDir?: SortDirection;
   groupBy?: GroupByField;
 }
+
+export type CloseWindowAction = 'hide' | 'quit';
 
 export interface ClipboardState {
   paths: string[];

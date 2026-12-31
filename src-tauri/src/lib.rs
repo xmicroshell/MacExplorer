@@ -8,12 +8,15 @@ use macexplorer_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{
     menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID},
     AppHandle, Emitter, Manager, State, Wry,
 };
+
+static EXPLICIT_QUIT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 fn get_system_overview() -> SystemOverview {
@@ -332,6 +335,17 @@ fn take_pending_reveal_paths(state: State<'_, RevealState>) -> Vec<RevealBatch> 
     }
 }
 
+pub(crate) fn show_and_focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    #[cfg(target_os = "macos")]
+    macos_ae::activate_app_foreground();
+    let _ = app.emit("explorer://window-reopened", ());
+}
+
 pub(crate) fn handle_incoming_reveal(
     app: &AppHandle,
     raw_paths: Vec<String>,
@@ -400,13 +414,7 @@ pub(crate) fn handle_incoming_reveal(
         #[cfg(not(target_os = "macos"))]
         let _ = from_external_apple_event;
 
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
-        }
-        #[cfg(target_os = "macos")]
-        macos_ae::activate_app_foreground();
+        show_and_focus_main_window(app);
 
         let batch = RevealBatch {
             paths: cleaned,
@@ -825,44 +833,93 @@ struct MenuLocaleState {
     open_settings_app: Mutex<Option<MenuItem<Wry>>>,
     check_updates_help: Mutex<Option<MenuItem<Wry>>>,
     open_releases_help: Mutex<Option<MenuItem<Wry>>>,
+    show_window_file: Mutex<Option<MenuItem<Wry>>>,
+    close_tab_file: Mutex<Option<MenuItem<Wry>>>,
+    close_window_file: Mutex<Option<MenuItem<Wry>>>,
 }
 
-fn localized_menu_labels(lang: &str) -> (&'static str, &'static str, &'static str) {
+fn localized_menu_labels(
+    lang: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
     match lang {
-        "zh-CN" => ("检查更新…", "设置…", "前往 GitHub Releases 下载页…"),
-        "zh-TW" => ("檢查更新…", "設定…", "前往 GitHub Releases 下載頁…"),
+        "zh-CN" => (
+            "检查更新…",
+            "设置…",
+            "前往 GitHub Releases 下载页…",
+            "显示主窗口",
+            "关闭标签页",
+            "关闭窗口",
+        ),
+        "zh-TW" => (
+            "檢查更新…",
+            "設定…",
+            "前往 GitHub Releases 下載頁…",
+            "顯示主視窗",
+            "關閉分頁",
+            "關閉視窗",
+        ),
         "ja-JP" => (
             "アップデートを確認…",
             "設定…",
             "GitHub Releases ページを開く…",
+            "メインウィンドウを表示",
+            "タブを閉じる",
+            "ウィンドウを閉じる",
         ),
-        "ko-KR" => ("업데이트 확인…", "설정…", "GitHub Releases 페이지 열기…"),
+        "ko-KR" => (
+            "업데이트 확인…",
+            "설정…",
+            "GitHub Releases 페이지 열기…",
+            "메인 창 표시",
+            "탭 닫기",
+            "창 닫기",
+        ),
         "de-DE" => (
             "Nach Updates suchen…",
             "Einstellungen…",
             "GitHub Releases öffnen…",
+            "Hauptfenster anzeigen",
+            "Tab schließen",
+            "Fenster schließen",
         ),
         "fr-FR" => (
             "Rechercher des mises à jour…",
             "Paramètres…",
             "Ouvrir GitHub Releases…",
+            "Afficher la fenêtre principale",
+            "Fermer l’onglet",
+            "Fermer la fenêtre",
         ),
         "es-ES" => (
             "Buscar actualizaciones…",
             "Configuración…",
             "Abrir GitHub Releases…",
+            "Mostrar ventana principal",
+            "Cerrar pestaña",
+            "Cerrar ventana",
         ),
         _ => (
             "Check for Updates…",
             "Settings…",
             "Open GitHub Releases Page…",
+            "Show Main Window",
+            "Close Tab",
+            "Close Window",
         ),
     }
 }
 
 #[tauri::command]
 fn sync_menu_language(state: State<'_, MenuLocaleState>, language: String) -> Result<Value, String> {
-    let (chk_label, settings_label, rel_label) = localized_menu_labels(&language);
+    let (chk_label, settings_label, rel_label, show_win_label, close_tab_label, close_win_label) =
+        localized_menu_labels(&language);
     if let Ok(guard) = state.check_updates_app.lock() {
         if let Some(item) = guard.as_ref() {
             let _ = item.set_text(chk_label);
@@ -881,6 +938,21 @@ fn sync_menu_language(state: State<'_, MenuLocaleState>, language: String) -> Re
     if let Ok(guard) = state.open_releases_help.lock() {
         if let Some(item) = guard.as_ref() {
             let _ = item.set_text(rel_label);
+        }
+    }
+    if let Ok(guard) = state.show_window_file.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(show_win_label);
+        }
+    }
+    if let Ok(guard) = state.close_tab_file.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(close_tab_label);
+        }
+    }
+    if let Ok(guard) = state.close_window_file.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(close_win_label);
         }
     }
     Ok(json!({ "ok": true }))
@@ -937,6 +1009,7 @@ async fn install_github_update(
     .map_err(|e| e.to_string())??;
 
     if res.action == "relaunching" {
+        EXPLICIT_QUIT_IN_PROGRESS.store(true, Ordering::SeqCst);
         let app_for_exit = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(650));
@@ -965,7 +1038,54 @@ fn start_native_file_drag(app: AppHandle, paths: Vec<String>) -> Result<Value, S
 }
 
 #[tauri::command]
+fn hide_main_window(app: AppHandle) -> Result<Value, String> {
+    if let Some(win) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        let _ = macos_quicklook::close_if_visible(&win);
+
+        if win.is_fullscreen().unwrap_or(false) {
+            let _ = win.set_fullscreen(false);
+            let win_clone = win.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(420));
+                let _ = win_clone.hide();
+            });
+        } else {
+            let _ = win.hide();
+        }
+    }
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) -> Result<Value, String> {
+    show_and_focus_main_window(&app);
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+fn minimize_main_window(app: AppHandle) -> Result<Value, String> {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+    }
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+fn toggle_maximize_main_window(app: AppHandle) -> Result<Value, String> {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        } else {
+            let _ = win.maximize();
+        }
+    }
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
 fn quit_application(app: AppHandle) -> Result<Value, String> {
+    EXPLICIT_QUIT_IN_PROGRESS.store(true, Ordering::SeqCst);
     app.exit(0);
     Ok(json!({ "ok": true }))
 }
@@ -1294,6 +1414,32 @@ mod macos_quicklook {
         })
         .map_err(|e| e.to_string())
     }
+
+    pub fn close_if_visible(win: &WebviewWindow) -> Result<(), String> {
+        win.with_webview(move |_wv| {
+            let Some(_mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            unsafe {
+                let Some(ql_cls) = AnyClass::get(c"QLPreviewPanel") else {
+                    return;
+                };
+                let exists: Bool = msg_send![ql_cls, sharedPreviewPanelExists];
+                if !exists.as_bool() {
+                    return;
+                }
+                let panel: *mut AnyObject = msg_send![ql_cls, sharedPreviewPanel];
+                if !panel.is_null() {
+                    let visible: Bool = msg_send![panel, isVisible];
+                    if visible.as_bool() {
+                        let null_obj: *const AnyObject = std::ptr::null();
+                        let _: () = msg_send![panel, orderOut: null_obj];
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1544,6 +1690,27 @@ fn build_native_app_menu(app_handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         None::<&str>,
     )?;
+    let show_window_file = MenuItem::with_id(
+        app_handle,
+        "menu_show_window",
+        "显示主窗口 (Show Main Window)",
+        true,
+        Some("CmdOrCtrl+N"),
+    )?;
+    let close_tab_file = MenuItem::with_id(
+        app_handle,
+        "menu_close_tab",
+        "关闭标签页 (Close Tab)",
+        true,
+        Some("CmdOrCtrl+W"),
+    )?;
+    let close_window_file = MenuItem::with_id(
+        app_handle,
+        "menu_close_window",
+        "关闭窗口 (Close Window)",
+        true,
+        Some("CmdOrCtrl+Shift+W"),
+    )?;
 
     if let Some(menu_state) = app_handle.try_state::<MenuLocaleState>() {
         if let Ok(mut g) = menu_state.check_updates_app.lock() {
@@ -1558,6 +1725,15 @@ fn build_native_app_menu(app_handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
         if let Ok(mut g) = menu_state.open_releases_help.lock() {
             *g = Some(open_releases_help.clone());
         }
+        if let Ok(mut g) = menu_state.show_window_file.lock() {
+            *g = Some(show_window_file.clone());
+        }
+        if let Ok(mut g) = menu_state.close_tab_file.lock() {
+            *g = Some(close_tab_file.clone());
+        }
+        if let Ok(mut g) = menu_state.close_window_file.lock() {
+            *g = Some(close_window_file.clone());
+        }
     }
 
     let window_menu = Submenu::with_id_and_items(
@@ -1570,7 +1746,8 @@ fn build_native_app_menu(app_handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::maximize(app_handle, None)?,
             #[cfg(target_os = "macos")]
             &PredefinedMenuItem::separator(app_handle)?,
-            &PredefinedMenuItem::close_window(app_handle, None)?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::fullscreen(app_handle, None)?,
         ],
     )?;
 
@@ -1616,13 +1793,18 @@ fn build_native_app_menu(app_handle: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 "File",
                 true,
                 &[
+                    &show_window_file,
+                    &PredefinedMenuItem::separator(app_handle)?,
                     #[cfg(not(target_os = "macos"))]
                     &check_updates_app,
                     #[cfg(not(target_os = "macos"))]
                     &open_settings_app,
                     #[cfg(not(target_os = "macos"))]
                     &PredefinedMenuItem::separator(app_handle)?,
-                    &PredefinedMenuItem::close_window(app_handle, None)?,
+                    &close_tab_file,
+                    &close_window_file,
+                    #[cfg(not(target_os = "macos"))]
+                    &PredefinedMenuItem::separator(app_handle)?,
                     #[cfg(not(target_os = "macos"))]
                     &PredefinedMenuItem::quit(app_handle, None)?,
                 ],
@@ -1665,25 +1847,59 @@ pub fn run() {
             let id = event.id().as_ref();
             match id {
                 "menu_check_updates_app" | "menu_check_updates_help" => {
-                    if let Some(win) = app_handle.get_webview_window("main") {
-                        let _ = win.unminimize();
-                        let _ = win.show();
-                        let _ = win.set_focus();
-                    }
+                    show_and_focus_main_window(app_handle);
                     let _ = app_handle.emit("explorer://menu-check-updates", ());
                 }
                 "menu_open_settings" => {
-                    if let Some(win) = app_handle.get_webview_window("main") {
-                        let _ = win.unminimize();
-                        let _ = win.show();
-                        let _ = win.set_focus();
-                    }
+                    show_and_focus_main_window(app_handle);
                     let _ = app_handle.emit("explorer://menu-open-settings", ());
+                }
+                "menu_show_window" => {
+                    show_and_focus_main_window(app_handle);
+                }
+                "menu_close_tab" => {
+                    let is_visible = app_handle
+                        .get_webview_window("main")
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(true);
+                    if is_visible {
+                        let _ = app_handle.emit("explorer://menu-close-tab", ());
+                    }
+                }
+                "menu_close_window" => {
+                    let is_visible = app_handle
+                        .get_webview_window("main")
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(true);
+                    if is_visible {
+                        let _ = app_handle.emit("explorer://window-close-requested", ());
+                    }
                 }
                 "menu_open_github_releases" => {
                     let _ = open_external_url(core::GITHUB_RELEASES_HTML.to_string());
                 }
                 _ => {}
+            }
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if EXPLICIT_QUIT_IN_PROGRESS.load(Ordering::SeqCst) {
+                    return;
+                }
+                api.prevent_close();
+                let app_handle = window.app_handle();
+                let is_ready = app_handle
+                    .try_state::<RevealState>()
+                    .and_then(|s| s.frontend_ready.lock().ok().map(|g| *g))
+                    .unwrap_or(false);
+                if is_ready {
+                    let _ = app_handle.emit("explorer://window-close-requested", ());
+                } else {
+                    let _ = window.hide();
+                }
             }
         })
         .setup(|app| {
@@ -1762,33 +1978,46 @@ pub fn run() {
             start_native_file_drag,
             toggle_quick_look,
             sync_quick_look,
+            hide_main_window,
+            show_main_window,
+            minimize_main_window,
+            toggle_maximize_main_window,
             quit_application,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MacExplorer Tauri application");
 
     app.run(|app_handle, event| {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if let tauri::RunEvent::Opened { urls } = event {
-            let mut opened_paths = Vec::new();
-            for u in urls {
-                if u.scheme() == "file" {
-                    if let Ok(pb) = u.to_file_path() {
-                        opened_paths.push(pb.to_string_lossy().to_string());
+        match event {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            tauri::RunEvent::Opened { urls } => {
+                let mut opened_paths = Vec::new();
+                for u in urls {
+                    if u.scheme() == "file" {
+                        if let Ok(pb) = u.to_file_path() {
+                            opened_paths.push(pb.to_string_lossy().to_string());
+                        }
                     }
                 }
+                if !opened_paths.is_empty() {
+                    #[cfg(target_os = "macos")]
+                    let (refined_paths, select_in_parent) =
+                        macos_ae::refine_opened_paths_from_current_event(opened_paths);
+                    #[cfg(not(target_os = "macos"))]
+                    let (refined_paths, select_in_parent) = (opened_paths, false);
+                    handle_incoming_reveal(app_handle, refined_paths, select_in_parent, true);
+                } else {
+                    show_and_focus_main_window(app_handle);
+                }
             }
-            if !opened_paths.is_empty() {
-                #[cfg(target_os = "macos")]
-                let (refined_paths, select_in_parent) =
-                    macos_ae::refine_opened_paths_from_current_event(opened_paths);
-                #[cfg(not(target_os = "macos"))]
-                let (refined_paths, select_in_parent) = (opened_paths, false);
-                handle_incoming_reveal(app_handle, refined_paths, select_in_parent, true);
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                show_and_focus_main_window(app_handle);
+            }
+            _ => {
+                let _ = app_handle;
             }
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let _ = (app_handle, event);
     });
 }
 
