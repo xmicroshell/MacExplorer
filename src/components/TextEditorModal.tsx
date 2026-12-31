@@ -108,15 +108,33 @@ export const TextEditorModal: React.FC<{
 
   // Wrapped line heights for pixel-aligned gutter when wordWrap === true
   const [wrappedLineHeights, setWrappedLineHeights] = useState<number[] | null>(null);
+  const [scrollPos, setScrollPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [largeFileActiveBox, setLargeFileActiveBox] = useState<{
+    topPx: number;
+    leftPx: number;
+    widthPx: number;
+    heightPx: number;
+  } | null>(null);
 
   const modalRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const backdropRef = useRef<HTMLPreElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const lineRulerRef = useRef<HTMLDivElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const goToLineInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const pendingAutoRevealRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
 
   const isDirty =
     !loading &&
@@ -142,6 +160,7 @@ export const TextEditorModal: React.FC<{
         // Default word-wrap ON for prose (.txt / .md), OFF for structured code/logs
         const ext = entry.extension.toLowerCase();
         setWordWrap(ext === 'txt' || ext === 'md' || ext === 'markdown');
+        setScrollPos({ top: 0, left: 0 });
         setLoading(false);
         window.requestAnimationFrame(() => {
           textareaRef.current?.focus();
@@ -208,13 +227,18 @@ export const TextEditorModal: React.FC<{
   const syncScrollPositions = useCallback(() => {
     const ta = textareaRef.current;
     if (!ta) return;
+    const nextTop = ta.scrollTop;
+    const nextLeft = ta.scrollLeft;
     if (gutterRef.current) {
-      gutterRef.current.scrollTop = ta.scrollTop;
+      gutterRef.current.scrollTop = nextTop;
     }
     if (backdropRef.current) {
-      backdropRef.current.scrollTop = ta.scrollTop;
-      backdropRef.current.scrollLeft = ta.scrollLeft;
+      backdropRef.current.scrollTop = nextTop;
+      backdropRef.current.scrollLeft = nextLeft;
     }
+    setScrollPos((prev) =>
+      prev.top === nextTop && prev.left === nextLeft ? prev : { top: nextTop, left: nextLeft }
+    );
   }, []);
 
   const updateCursorTelemetry = useCallback(() => {
@@ -224,10 +248,15 @@ export const TextEditorModal: React.FC<{
     const end = ta.selectionEnd ?? start;
     const head = ta.selectionDirection === 'backward' ? start : end;
 
-    const beforeHead = ta.value.slice(0, head);
-    const firstNewlineSplit = beforeHead.split('\n');
-    const ln = firstNewlineSplit.length;
-    const col = firstNewlineSplit[firstNewlineSplit.length - 1].length + 1;
+    let ln = 1;
+    let lineStart = 0;
+    let nl = ta.value.indexOf('\n', 0);
+    while (nl !== -1 && nl < head) {
+      ln++;
+      lineStart = nl + 1;
+      nl = ta.value.indexOf('\n', lineStart);
+    }
+    const col = head - lineStart + 1;
 
     setCursorLine(ln);
     setCursorCol(col);
@@ -276,27 +305,222 @@ export const TextEditorModal: React.FC<{
     };
   }, [wordWrap, lines, lineCount, fontSize, lineHeightPx]);
 
+  // Measure exact content coordinates (topPx, leftPx, widthPx, heightPx) for any character range in O(1) DOM work
+  const measureTextOffsetBox = useCallback(
+    (
+      val: string,
+      charOffset: number,
+      endOffset: number
+    ): {
+      topPx: number;
+      leftPx: number;
+      widthPx: number;
+      heightPx: number;
+      lineStart: number;
+    } => {
+      const safeStart = Math.max(0, Math.min(val.length, charOffset));
+      const safeEnd = Math.max(safeStart, Math.min(val.length, endOffset));
+
+      let targetLineIdx = 0;
+      let lineStart = 0;
+      let nlPos = val.indexOf('\n', 0);
+      while (nlPos !== -1 && nlPos < safeStart) {
+        targetLineIdx++;
+        lineStart = nlPos + 1;
+        nlPos = val.indexOf('\n', lineStart);
+      }
+
+      const firstLineEnd = nlPos !== -1 ? Math.min(safeEnd, nlPos) : safeEnd;
+      const linePrefix = val.slice(lineStart, safeStart);
+      const matchedPart = val.slice(safeStart, firstLineEnd);
+
+      let leftPx = 14 + Math.round(linePrefix.length * fontSize * 0.6);
+      let widthPx = Math.max(2, Math.round((matchedPart.length || 1) * fontSize * 0.6));
+      let intraLineTopPx = 0;
+
+      const ruler = lineRulerRef.current;
+      const ta = textareaRef.current;
+      if (ruler) {
+        if (wordWrap && ta) {
+          ruler.style.width = `${ta.clientWidth}px`;
+        } else {
+          ruler.style.width = 'auto';
+        }
+        ruler.textContent = '';
+        if (linePrefix) {
+          ruler.appendChild(document.createTextNode(linePrefix));
+        }
+        const marker = document.createElement('span');
+        marker.textContent = matchedPart || '\u200b';
+        ruler.appendChild(marker);
+        if (wordWrap) {
+          const lineActualEnd = nlPos !== -1 ? nlPos : Math.min(val.length, firstLineEnd + 4096);
+          if (lineActualEnd > firstLineEnd) {
+            ruler.appendChild(document.createTextNode(val.slice(firstLineEnd, lineActualEnd)));
+          }
+        }
+        leftPx = marker.offsetLeft;
+        widthPx = matchedPart ? Math.max(2, marker.offsetWidth) : 2;
+        intraLineTopPx = wordWrap ? marker.offsetTop : 0;
+        ruler.textContent = '';
+      }
+
+      let topPx = 10 + targetLineIdx * lineHeightPx;
+      if (wordWrap) {
+        if (wrappedLineHeights && wrappedLineHeights.length > targetLineIdx) {
+          let sumBefore = 0;
+          for (let i = 0; i < targetLineIdx; i++) {
+            sumBefore += wrappedLineHeights[i] || lineHeightPx;
+          }
+          topPx = 10 + sumBefore + intraLineTopPx;
+        } else {
+          topPx = 10 + targetLineIdx * lineHeightPx + intraLineTopPx;
+        }
+      }
+
+      return {
+        topPx,
+        leftPx,
+        widthPx,
+        heightPx: lineHeightPx,
+        lineStart,
+      };
+    },
+    [fontSize, lineHeightPx, wordWrap, wrappedLineHeights]
+  );
+
   const scrollTextareaToOffset = useCallback(
     (charOffset: number, selectEnd?: number, keepFocusOnInput?: HTMLInputElement | null) => {
       const ta = textareaRef.current;
       if (!ta) return;
-      const before = ta.value.slice(0, charOffset);
-      const targetLineIdx = before.split('\n').length - 1;
-      const approxY = targetLineIdx * lineHeightPx;
+      const end = selectEnd ?? charOffset;
+      const box = measureTextOffsetBox(ta.value, charOffset, end);
+
       const viewH = ta.clientHeight || 360;
-      if (approxY < ta.scrollTop + lineHeightPx || approxY > ta.scrollTop + viewH - lineHeightPx * 2) {
-        ta.scrollTop = Math.max(0, approxY - Math.floor(viewH * 0.35));
+      const viewW = ta.clientWidth || 640;
+
+      // Keep target clear of top floating Find/Replace widget and bottom edge
+      const topSafeMargin = Math.min(
+        Math.floor(viewH * 0.32),
+        findOpen ? (replaceExpanded ? 88 : 56) : Math.round(lineHeightPx * 1.5)
+      );
+      const bottomSafeMargin = Math.min(
+        Math.floor(viewH * 0.28),
+        Math.round(lineHeightPx * 2.5)
+      );
+
+      let desiredTop = ta.scrollTop;
+      if (
+        box.topPx < ta.scrollTop + topSafeMargin ||
+        box.topPx + box.heightPx > ta.scrollTop + viewH - bottomSafeMargin
+      ) {
+        desiredTop = Math.max(0, Math.round(box.topPx - Math.floor(viewH * 0.35)));
       }
-      ta.focus();
-      ta.setSelectionRange(charOffset, selectEnd ?? charOffset);
+
+      let desiredLeft = 0;
+      if (!wordWrap) {
+        desiredLeft = ta.scrollLeft;
+        const leftSafeMargin = 48;
+        const rightSafeMargin = 64;
+        const clampedMatchW = Math.min(box.widthPx, Math.floor(viewW * 0.65));
+        const matchRightPx = box.leftPx + clampedMatchW;
+
+        if (charOffset === box.lineStart && box.leftPx + clampedMatchW <= viewW - rightSafeMargin) {
+          desiredLeft = 0;
+        } else if (
+          box.leftPx < ta.scrollLeft + leftSafeMargin ||
+          matchRightPx > ta.scrollLeft + viewW - rightSafeMargin
+        ) {
+          const anchorX = Math.max(56, Math.floor((viewW - clampedMatchW) * 0.35));
+          desiredLeft = Math.max(0, Math.round(box.leftPx - anchorX));
+          if (desiredLeft < 24 && box.leftPx + clampedMatchW <= viewW - rightSafeMargin) {
+            desiredLeft = 0;
+          }
+        }
+      }
+
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(charOffset, end);
+      ta.scrollTop = desiredTop;
+      ta.scrollLeft = desiredLeft;
       syncScrollPositions();
       updateCursorTelemetry();
+
       if (keepFocusOnInput) {
-        keepFocusOnInput.focus();
+        keepFocusOnInput.focus({ preventScroll: true });
       }
+
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const curTa = textareaRef.current;
+        if (!curTa) return;
+        curTa.scrollTop = desiredTop;
+        curTa.scrollLeft = desiredLeft;
+        syncScrollPositions();
+      });
     },
-    [lineHeightPx, syncScrollPositions, updateCursorTelemetry]
+    [
+      findOpen,
+      lineHeightPx,
+      measureTextOffsetBox,
+      replaceExpanded,
+      syncScrollPositions,
+      updateCursorTelemetry,
+      wordWrap,
+    ]
   );
+
+  // Auto-scroll to nearest match when Find query or search options change
+  useEffect(() => {
+    if (!pendingAutoRevealRef.current || !findOpen) return;
+    pendingAutoRevealRef.current = false;
+    if (matches.length === 0) return;
+
+    const ta = textareaRef.current;
+    const anchor = ta ? Math.min(ta.selectionStart ?? 0, ta.selectionEnd ?? 0) : 0;
+    let nextIdx = matches.findIndex((m) => m.start >= anchor);
+    if (nextIdx === -1) nextIdx = 0;
+    setActiveMatchIdx(nextIdx);
+    const target = matches[nextIdx];
+    const preserveInput =
+      document.activeElement === findInputRef.current ? findInputRef.current : null;
+    scrollTextareaToOffset(target.start, target.end, preserveInput);
+  }, [findOpen, matches, scrollTextareaToOffset]);
+
+  // Measure active search match box for large files (> 450 KB) where full-document backdrop is skipped
+  useEffect(() => {
+    if (!findOpen || matches.length === 0 || content.length <= 450_000) {
+      setLargeFileActiveBox(null);
+      return;
+    }
+    const idx = Math.min(activeMatchIdx, matches.length - 1);
+    const target = matches[idx];
+    if (!target) {
+      setLargeFileActiveBox(null);
+      return;
+    }
+    const box = measureTextOffsetBox(content, target.start, target.end);
+    setLargeFileActiveBox({
+      topPx: box.topPx,
+      leftPx: box.leftPx,
+      widthPx: box.widthPx,
+      heightPx: box.heightPx,
+    });
+  }, [
+    activeMatchIdx,
+    content,
+    findOpen,
+    fontSize,
+    lineHeightPx,
+    matches,
+    measureTextOffsetBox,
+    tabSize,
+    wordWrap,
+    wrappedLineHeights,
+  ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     if (!docMeta || docMeta.readonly || saving) return false;
@@ -336,6 +560,7 @@ export const TextEditorModal: React.FC<{
   const openFindWidget = useCallback(
     (withReplace: boolean) => {
       const ta = textareaRef.current;
+      let seededSelection = false;
       if (ta) {
         const s = ta.selectionStart ?? 0;
         const e = ta.selectionEnd ?? s;
@@ -343,8 +568,12 @@ export const TextEditorModal: React.FC<{
           const sel = ta.value.slice(s, e);
           if (!sel.includes('\n')) {
             setFindQuery(sel);
+            seededSelection = true;
           }
         }
+      }
+      if (seededSelection || findQuery) {
+        pendingAutoRevealRef.current = true;
       }
       setFindOpen(true);
       if (withReplace) {
@@ -1036,6 +1265,7 @@ export const TextEditorModal: React.FC<{
                       placeholder={zh ? '查找' : 'Find'}
                       value={findQuery}
                       onChange={(e) => {
+                        pendingAutoRevealRef.current = true;
                         setFindQuery(e.target.value);
                         setActiveMatchIdx(0);
                       }}
@@ -1050,7 +1280,10 @@ export const TextEditorModal: React.FC<{
                       type="button"
                       className={`vsc-opt-toggle ${matchCase ? 'on' : ''}`}
                       title={zh ? '区分大小写' : 'Match Case'}
-                      onClick={() => setMatchCase((v) => !v)}
+                      onClick={() => {
+                        pendingAutoRevealRef.current = true;
+                        setMatchCase((v) => !v);
+                      }}
                     >
                       Aa
                     </button>
@@ -1058,7 +1291,10 @@ export const TextEditorModal: React.FC<{
                       type="button"
                       className={`vsc-opt-toggle ${wholeWord ? 'on' : ''}`}
                       title={zh ? '全字匹配' : 'Match Whole Word'}
-                      onClick={() => setWholeWord((v) => !v)}
+                      onClick={() => {
+                        pendingAutoRevealRef.current = true;
+                        setWholeWord((v) => !v);
+                      }}
                     >
                       ab
                     </button>
@@ -1066,7 +1302,10 @@ export const TextEditorModal: React.FC<{
                       type="button"
                       className={`vsc-opt-toggle ${useRegex ? 'on' : ''}`}
                       title={regexError || (zh ? '使用正则表达式' : 'Use Regular Expression')}
-                      onClick={() => setUseRegex((v) => !v)}
+                      onClick={() => {
+                        pendingAutoRevealRef.current = true;
+                        setUseRegex((v) => !v);
+                      }}
                     >
                       .*
                     </button>
@@ -1214,6 +1453,17 @@ export const TextEditorModal: React.FC<{
 
               {/* Editor Text Canvas + Synchronized Search-Highlight Backdrop */}
               <div className="vsc-canvas">
+                <div
+                  ref={lineRulerRef}
+                  aria-hidden="true"
+                  className={`vsc-line-ruler ${wordWrap ? 'wrap' : 'nowrap'}`}
+                  style={{
+                    fontSize: `${fontSize}px`,
+                    lineHeight: `${lineHeightPx}px`,
+                    tabSize,
+                  }}
+                />
+
                 {renderedHighlights && (
                   <pre
                     ref={backdropRef}
@@ -1227,6 +1477,21 @@ export const TextEditorModal: React.FC<{
                   >
                     {renderedHighlights}
                   </pre>
+                )}
+
+                {findOpen && !renderedHighlights && largeFileActiveBox && (
+                  <div className="vsc-single-highlight-layer" aria-hidden="true">
+                    <div
+                      className="vsc-active-match-box"
+                      style={{
+                        transform: `translate(${Math.round(
+                          largeFileActiveBox.leftPx - scrollPos.left
+                        )}px, ${Math.round(largeFileActiveBox.topPx - scrollPos.top)}px)`,
+                        width: `${largeFileActiveBox.widthPx}px`,
+                        height: `${largeFileActiveBox.heightPx}px`,
+                      }}
+                    />
+                  </div>
                 )}
 
                 {wordWrap && lineCount <= 1400 && (
@@ -1251,6 +1516,8 @@ export const TextEditorModal: React.FC<{
                 <textarea
                   ref={textareaRef}
                   className={`vsc-textarea ${wordWrap ? 'wrap' : 'nowrap'}`}
+                  data-scroll-left={Math.round(scrollPos.left)}
+                  data-scroll-top={Math.round(scrollPos.top)}
                   style={{
                     fontSize: `${fontSize}px`,
                     lineHeight: `${lineHeightPx}px`,

@@ -77,7 +77,37 @@ const DEFAULT_PREFS: ExplorerPreferences = {
   classicContextMenuDefault: false,
   windowControlsStyle: 'macos',
   defaultStartPage: 'explorer://this-pc',
+  viewMode: 'details',
+  sortField: 'name',
+  sortDir: 'asc',
+  groupBy: 'none',
 };
+
+const VALID_SORT_FIELDS: ReadonlySet<SortField> = new Set([
+  'name',
+  'modified',
+  'created',
+  'type',
+  'size',
+]);
+const VALID_SORT_DIRS: ReadonlySet<SortDirection> = new Set(['asc', 'desc']);
+const VALID_VIEW_MODES: ReadonlySet<ViewMode> = new Set([
+  'extra-large-icons',
+  'large-icons',
+  'medium-icons',
+  'small-icons',
+  'list',
+  'details',
+  'tiles',
+  'content',
+]);
+const VALID_GROUP_BY: ReadonlySet<GroupByField> = new Set([
+  'none',
+  'name',
+  'modified',
+  'type',
+  'size',
+]);
 
 function normalizePosixPath(p: string): string {
   return p.length > 1 ? p.replace(/\/+$/, '') : p;
@@ -149,6 +179,22 @@ function loadInitialPrefs(): ExplorerPreferences {
         language: resolvedLang,
         terminalApp: parsed.terminalApp || 'default',
         customTerminalPath: parsed.customTerminalPath || '',
+        viewMode:
+          parsed.viewMode && VALID_VIEW_MODES.has(parsed.viewMode)
+            ? parsed.viewMode
+            : DEFAULT_PREFS.viewMode,
+        sortField:
+          parsed.sortField && VALID_SORT_FIELDS.has(parsed.sortField)
+            ? parsed.sortField
+            : DEFAULT_PREFS.sortField,
+        sortDir:
+          parsed.sortDir && VALID_SORT_DIRS.has(parsed.sortDir)
+            ? parsed.sortDir
+            : DEFAULT_PREFS.sortDir,
+        groupBy:
+          parsed.groupBy && VALID_GROUP_BY.has(parsed.groupBy)
+            ? parsed.groupBy
+            : DEFAULT_PREFS.groupBy,
       };
     }
   } catch {
@@ -226,10 +272,10 @@ export const App: React.FC = () => {
   const [galleryImages, setGalleryImages] = useState<FileEntry[]>([]);
   const [trashCount, setTrashCount] = useState<number>(0);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('details');
-  const [sortField, setSortField] = useState<SortField>('name');
-  const [sortDir, setSortDir] = useState<SortDirection>('asc');
-  const [groupBy, setGroupBy] = useState<GroupByField>('none');
+  const viewMode: ViewMode = prefs.viewMode || 'details';
+  const sortField: SortField = prefs.sortField || 'name';
+  const sortDir: SortDirection = prefs.sortDir || 'asc';
+  const groupBy: GroupByField = prefs.groupBy || 'none';
 
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [lastAnchorPath, setLastAnchorPath] = useState<string | null>(null);
@@ -327,6 +373,46 @@ export const App: React.FC = () => {
   const updatePrefs = useCallback((patch: Partial<ExplorerPreferences>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSetViewMode = useCallback(
+    (mode: ViewMode) => {
+      updatePrefs({ viewMode: mode });
+    },
+    [updatePrefs]
+  );
+
+  const handleSetGroupBy = useCallback(
+    (g: GroupByField) => {
+      updatePrefs({ groupBy: g });
+    },
+    [updatePrefs]
+  );
+
+  const handleSetSort = useCallback((field: SortField, explicitDir?: SortDirection) => {
+    setPrefs((prev) => {
+      const curField = prev.sortField || 'name';
+      const curDir = prev.sortDir || 'asc';
+      let nextDir: SortDirection;
+      if (explicitDir) {
+        nextDir = explicitDir;
+      } else if (curField === field) {
+        nextDir = curDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        nextDir = 'asc';
+      }
+      const next: ExplorerPreferences = {
+        ...prev,
+        sortField: field,
+        sortDir: nextDir,
+      };
       try {
         localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -3056,19 +3142,9 @@ export const App: React.FC = () => {
                 : null;
             if (target) setPropertiesPath(target);
           }}
-          onSetViewMode={setViewMode}
-          onSetSort={(f, d) => {
-            if (d) {
-              setSortField(f);
-              setSortDir(d);
-            } else if (sortField === f) {
-              setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-            } else {
-              setSortField(f);
-              setSortDir('asc');
-            }
-          }}
-          onSetGroupBy={setGroupBy}
+          onSetViewMode={handleSetViewMode}
+          onSetSort={handleSetSort}
+          onSetGroupBy={handleSetGroupBy}
           onUpdatePrefs={updatePrefs}
           onOpenSettingsModal={() => setSettingsOpen(true)}
           onOpenCheckUpdatesModal={() => setUpdateModalOpen(true)}
@@ -3152,14 +3228,7 @@ export const App: React.FC = () => {
             }}
             onCommitRename={handleCommitRename}
             onCancelRename={() => setRenamingPath(null)}
-            onSetSort={(f) => {
-              if (sortField === f) {
-                setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-              } else {
-                setSortField(f);
-                setSortDir('asc');
-              }
-            }}
+            onSetSort={(f) => handleSetSort(f)}
             onDropPathsToFolder={(paths, destDir) =>
               void executeTransfer(paths, destDir, true, 'ask')
             }
@@ -3227,7 +3296,7 @@ export const App: React.FC = () => {
               type="button"
               className={`status-view-btn ${viewMode === 'details' ? 'active' : ''}`}
               title={t.viewLabels.details}
-              onClick={() => setViewMode('details')}
+              onClick={() => handleSetViewMode('details')}
             >
               ☰
             </button>
@@ -3235,7 +3304,7 @@ export const App: React.FC = () => {
               type="button"
               className={`status-view-btn ${viewMode === 'large-icons' ? 'active' : ''}`}
               title={t.viewLabels['large-icons']}
-              onClick={() => setViewMode('large-icons')}
+              onClick={() => handleSetViewMode('large-icons')}
             >
               <CmdIcon name="view" size={13} />
             </button>
@@ -3361,8 +3430,11 @@ export const App: React.FC = () => {
             void loadActiveView();
           }}
           onUndo={handleUndo}
-          onSetViewMode={setViewMode}
-          onSetSort={(f) => setSortField(f)}
+          viewMode={viewMode}
+          sortField={sortField}
+          sortDir={sortDir}
+          onSetViewMode={handleSetViewMode}
+          onSetSort={handleSetSort}
         />
       )}
 

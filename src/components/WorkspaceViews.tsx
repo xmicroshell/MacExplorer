@@ -75,6 +75,51 @@ const DEFAULT_FIXED_COL_WIDTHS = {
 };
 
 const GALLERY_ZOOM_STORAGE_KEY = 'macexplorer_gallery_zoom_v1';
+const COLUMN_LAYOUT_STORAGE_KEY = 'macexplorer_column_layout_v1';
+
+interface StoredColumnLayout {
+  colWidths: typeof DEFAULT_FIXED_COL_WIDTHS;
+  minNameWidth: number;
+  leftFlexSplit: number;
+}
+
+function loadInitialColumnLayout(): StoredColumnLayout {
+  try {
+    const raw = localStorage.getItem(COLUMN_LAYOUT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredColumnLayout>;
+      const cw = parsed.colWidths || ({} as Partial<typeof DEFAULT_FIXED_COL_WIDTHS>);
+      const clampCol = (val: unknown, fallback: number) =>
+        typeof val === 'number' && Number.isFinite(val)
+          ? Math.max(68, Math.min(520, Math.round(val)))
+          : fallback;
+      return {
+        colWidths: {
+          modified: clampCol(cw.modified, DEFAULT_FIXED_COL_WIDTHS.modified),
+          created: clampCol(cw.created, DEFAULT_FIXED_COL_WIDTHS.created),
+          type: clampCol(cw.type, DEFAULT_FIXED_COL_WIDTHS.type),
+          size: clampCol(cw.size, DEFAULT_FIXED_COL_WIDTHS.size),
+          permissions: clampCol(cw.permissions, DEFAULT_FIXED_COL_WIDTHS.permissions),
+        },
+        minNameWidth:
+          typeof parsed.minNameWidth === 'number' && Number.isFinite(parsed.minNameWidth)
+            ? Math.max(160, Math.round(parsed.minNameWidth))
+            : 180,
+        leftFlexSplit:
+          typeof parsed.leftFlexSplit === 'number' && Number.isFinite(parsed.leftFlexSplit)
+            ? Math.max(0.18, Math.min(0.82, parsed.leftFlexSplit))
+            : 0.45,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    colWidths: DEFAULT_FIXED_COL_WIDTHS,
+    minNameWidth: 180,
+    leftFlexSplit: 0.45,
+  };
+}
 
 function loadInitialGalleryZoom(): number {
   try {
@@ -171,9 +216,13 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   const showPermissionsCol = prefs.showPermissionsColumn !== false;
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [colWidths, setColWidths] = useState(DEFAULT_FIXED_COL_WIDTHS);
-  const [minNameWidth, setMinNameWidth] = useState<number>(180);
-  const [leftFlexSplit, setLeftFlexSplit] = useState<number>(0.45);
+  const [colWidths, setColWidths] = useState(() => loadInitialColumnLayout().colWidths);
+  const [minNameWidth, setMinNameWidth] = useState<number>(
+    () => loadInitialColumnLayout().minNameWidth
+  );
+  const [leftFlexSplit, setLeftFlexSplit] = useState<number>(
+    () => loadInitialColumnLayout().leftFlexSplit
+  );
   const [headerMenu, setHeaderMenu] = useState<{
     x: number;
     y: number;
@@ -188,6 +237,17 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
   );
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        COLUMN_LAYOUT_STORAGE_KEY,
+        JSON.stringify({ colWidths, minNameWidth, leftFlexSplit })
+      );
+    } catch {
+      // ignore
+    }
+  }, [colWidths, minNameWidth, leftFlexSplit]);
 
   useEffect(() => {
     if (!headerMenu) return;
@@ -271,6 +331,11 @@ export const WorkspaceViews: React.FC<WorkspaceViewsProps> = (props) => {
     setColWidths(DEFAULT_FIXED_COL_WIDTHS);
     setMinNameWidth(180);
     setLeftFlexSplit(0.45);
+    try {
+      localStorage.removeItem(COLUMN_LAYOUT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   };
 
   const startFixedColumnResize = (

@@ -2071,6 +2071,48 @@ body,
   box-shadow: 0 0 0 1px var(--vsc-match-active-border);
 }
 
+.vsc-single-highlight-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.vsc-active-match-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 2px;
+  background: var(--vsc-match-active-bg);
+  box-shadow: 0 0 0 1px var(--vsc-match-active-border);
+  will-change: transform;
+}
+
+.vsc-line-ruler {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  margin: 0;
+  padding: 0 14px;
+  box-sizing: border-box;
+  font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
+  letter-spacing: 0;
+}
+
+.vsc-line-ruler.nowrap {
+  white-space: pre;
+}
+
+.vsc-line-ruler.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .vsc-wrap-mirror {
   position: absolute;
   left: 0;

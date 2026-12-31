@@ -11,6 +11,7 @@ import type {
   FilePreview,
   ItemProperties,
   SkinId,
+  SortDirection,
   SortField,
   TerminalAppInfo,
   UILanguage,
@@ -906,8 +907,11 @@ export const ExplorerContextMenu: React.FC<{
   onNewTextFile: () => void;
   onRefresh: () => void;
   onUndo: () => void;
+  viewMode?: ViewMode;
+  sortField?: SortField;
+  sortDir?: SortDirection;
   onSetViewMode: (m: ViewMode) => void;
-  onSetSort: (f: SortField) => void;
+  onSetSort: (f: SortField, d?: SortDirection) => void;
 }> = (props) => {
   const { menu } = props;
   const t = getStrings(props.language);
@@ -1281,34 +1285,61 @@ export const ExplorerContextMenu: React.FC<{
     >
       <button
         type="button"
-        className="menu-item"
+        className={`menu-item ${props.viewMode === 'details' ? 'active' : ''}`}
         onClick={() => {
           props.onSetViewMode('details');
           props.onClose();
         }}
       >
-        <span>{t.view}: {t.viewLabels.details}</span>
+        <span>
+          {props.viewMode === 'details' ? '• ' : ''}
+          {t.view}: {t.viewLabels.details}
+        </span>
       </button>
       <button
         type="button"
-        className="menu-item"
+        className={`menu-item ${props.viewMode === 'large-icons' ? 'active' : ''}`}
         onClick={() => {
           props.onSetViewMode('large-icons');
           props.onClose();
         }}
       >
-        <span>{t.view}: {t.viewLabels['large-icons']}</span>
+        <span>
+          {props.viewMode === 'large-icons' ? '• ' : ''}
+          {t.view}: {t.viewLabels['large-icons']}
+        </span>
       </button>
-      <button
-        type="button"
-        className="menu-item"
-        onClick={() => {
-          props.onSetSort('name');
-          props.onClose();
-        }}
-      >
-        <span>{t.sortByHeader}: {t.colName}</span>
-      </button>
+      <div className="menu-sep" />
+      {(
+        [
+          ['name', t.colName],
+          ['modified', t.colDateModified],
+          ['created', t.dateCreated],
+          ['size', t.colSize],
+          ['type', t.colType],
+        ] as const
+      ).map(([field, label]) => {
+        const isCur = props.sortField === field;
+        const dirArrow = isCur ? (props.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
+        return (
+          <button
+            key={field}
+            type="button"
+            className={`menu-item ${isCur ? 'active' : ''}`}
+            onClick={() => {
+              props.onSetSort(field);
+              props.onClose();
+            }}
+          >
+            <span>
+              {isCur ? '• ' : ''}
+              {t.sortByHeader}: {label}
+              {dirArrow}
+            </span>
+          </button>
+        );
+      })}
+      <div className="menu-sep" />
       <button
         type="button"
         className="menu-item"

@@ -323,6 +323,10 @@ export interface ExplorerPreferences {
   classicContextMenuDefault: boolean;
   windowControlsStyle: 'macos' | 'windows';
   defaultStartPage: 'explorer://home' | 'explorer://this-pc';
+  viewMode?: ViewMode;
+  sortField?: SortField;
+  sortDir?: SortDirection;
+  groupBy?: GroupByField;
 }
 
 export interface ClipboardState {
